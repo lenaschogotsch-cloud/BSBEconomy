@@ -1,0 +1,30 @@
+name: Build
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Code holen
+        uses: actions/checkout@v4
+
+      - name: Java 25 einrichten
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - name: gradlew ausführbar machen
+        run: chmod +x gradlew
+
+      - name: Mod bauen
+        run: ./gradlew build
+
+      - name: Jar hochladen
+        uses: actions/upload-artifact@v4
+        with:
+          name: lenaeconomy-jar
+          path: build/libs/*.jar
