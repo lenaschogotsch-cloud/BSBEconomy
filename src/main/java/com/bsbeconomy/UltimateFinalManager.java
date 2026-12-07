@@ -1,324 +1,320 @@
 package com.bsbeconomy;
 
-import com.mojang.brigadier.arguments.LongArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
-import java.io.IOException;
-import java.io.OutputStream;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
+import java.time.LocalDate;
+import java.time.temporal.WeekFields;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Map;
+import java.util.Locale;
+import java.util.Random;
+import java.util.Set;
 import java.util.UUID;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipOutputStream;
+import java.util.HashMap;
+import java.util.Map;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
-import net.fabricmc.fabric.api.event.player.UseBlockCallback;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
-import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.EntityArgument;
-import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
-import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.Container;
-import net.minecraft.world.InteractionHand;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.Identifier;
-import net.minecraft.world.level.Level;
-import net.minecraft.world.phys.BlockHitResult;
-import net.minecraft.world.entity.player.Player;
-import net.minecraft.util.ActionResult;
-import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.MobSpawnType;
-import net.minecraft.world.level.Level;
-import net.minecraft.world.level.storage.LevelResource;
+import net.minecraft.world.entity.Relative;
 
-/** Final server-side security/event features. All rewards and permissions are checked on the server. */
-public final class UltimateFinalManager {
-    private UltimateFinalManager() {}
-    private static final String K = "final:";
-    private static final long MAX_MONEY = 1_000_000_000_000L;
-    private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
+/** Erste serverseitige Ultimate-Systeme. Alle Kontobewegungen werden serverseitig validiert. */
+public final class UltimateManager {
+    private UltimateManager() {}
+    private static final Random RANDOM = new Random();
+    private record PendingTeleport(String encoded, boolean paid, double x, double y, double z, int ticks) {}
+    private static final Map<UUID, PendingTeleport> PENDING_TP = new HashMap<>();
+    private static final long HOME_BASE_COST = 25;
+    private static final long WHEEL_MAX_REWARD = 750;
+    private static final long LOTTO_TICKET_COST = 100;
+    private static final long LOTTO_START_JACKPOT = 5_000;
+    private static int lottoTickCounter = 0;
 
-    private static UltimateData data(MinecraftServer s) { return UltimateManager.data(s); }
-    private static void tell(ServerPlayer p, String text) { p.sendSystemMessage(Component.literal("§6[BSBEconomy] §f" + text)); }
-    private static boolean isStaff(MinecraftServer s, UUID id) {
-        return id.equals(BSBEconomy.OWNER_UUID) || s.getPlayerList().isOp(s.getProfileCache().get(id).orElse(null));
-    }
-    private static String role(MinecraftServer s, UUID id) {
-        if (id.equals(BSBEconomy.OWNER_UUID)) return "owner";
-        String stored = data(s).get(K + "role:" + id, "");
-        if (!stored.isBlank()) return stored;
-        return isStaff(s, id) ? "admin" : "player";
-    }
-    private static boolean canModerate(MinecraftServer s, UUID id) {
-        String r = role(s, id); return r.equals("owner") || r.equals("admin") || r.equals("mod");
-    }
-    private static boolean canAdmin(MinecraftServer s, UUID id) {
-        String r = role(s, id); return r.equals("owner") || r.equals("admin");
+    public static UltimateData data(MinecraftServer server) {
+        return server.getDataStorage().computeIfAbsent(UltimateData.TYPE);
     }
 
     public static void init() {
-        CommandRegistrationCallback.EVENT.register((dispatcher, registry, environment) -> {
-            dispatcher.register(Commands.literal("bsbsecurity")
-                .then(Commands.literal("role")
-                    .then(Commands.literal("set").requires(src -> src.hasPermission(2))
-                        .then(Commands.argument("player", EntityArgument.player())
-                            .then(Commands.argument("role", StringArgumentType.word())
-                                .suggests((c,b) -> net.minecraft.commands.SharedSuggestionProvider.suggest(List.of("player","mod","admin"), b))
-                                .executes(c -> setRole(c.getSource().getServer(), c.getSource().getPlayerOrException(), EntityArgument.getPlayer(c,"player"), StringArgumentType.getString(c,"role"))))))
-                    .then(Commands.literal("show").then(Commands.argument("player", EntityArgument.player())
-                        .executes(c -> showRole(c.getSource().getServer(), c.getSource().getPlayerOrException(), EntityArgument.getPlayer(c,"player"))))))
-                .then(Commands.literal("maintenance")
-                    .then(Commands.literal("on").requires(src -> src.getEntity() instanceof ServerPlayer p && canAdmin(src.getServer(), p.getUUID())).executes(c -> maintenance(c.getSource().getServer(), c.getSource().getPlayerOrException(), true)))
-                    .then(Commands.literal("off").requires(src -> src.getEntity() instanceof ServerPlayer p && canAdmin(src.getServer(), p.getUUID())).executes(c -> maintenance(c.getSource().getServer(), c.getSource().getPlayerOrException(), false)))
-                    .then(Commands.literal("status").executes(c -> maintenanceStatus(c.getSource().getServer(), c.getSource().getPlayerOrException()))))
-                .then(Commands.literal("backup").requires(src -> src.getEntity() instanceof ServerPlayer p && canAdmin(src.getServer(), p.getUUID())).executes(c -> backup(c.getSource().getServer(), c.getSource().getPlayerOrException())))
-                .then(Commands.literal("warn").requires(src -> src.getEntity() instanceof ServerPlayer p && canModerate(src.getServer(), p.getUUID()))
-                    .then(Commands.argument("player", EntityArgument.player()).then(Commands.argument("reason", StringArgumentType.greedyString())
-                        .executes(c -> warn(c.getSource().getServer(), c.getSource().getPlayerOrException(), EntityArgument.getPlayer(c,"player"), StringArgumentType.getString(c,"reason"))))))
-                .then(Commands.literal("kick").requires(src -> src.getEntity() instanceof ServerPlayer p && canModerate(src.getServer(), p.getUUID()))
-                    .then(Commands.argument("player", EntityArgument.player()).then(Commands.argument("reason", StringArgumentType.greedyString())
-                        .executes(c -> kick(c.getSource().getPlayerOrException(), EntityArgument.getPlayer(c,"player"), StringArgumentType.getString(c,"reason"))))))
-                .then(Commands.literal("balance").requires(src -> src.getEntity() instanceof ServerPlayer p && canAdmin(src.getServer(), p.getUUID()))
-                    .then(Commands.argument("player", EntityArgument.player()).then(Commands.argument("amount", LongArgumentType.longArg(0,MAX_MONEY))
-                        .executes(c -> setBalance(c.getSource().getServer(), c.getSource().getPlayerOrException(), EntityArgument.getPlayer(c,"player"), LongArgumentType.getLong(c,"amount")))))));
-
-            dispatcher.register(Commands.literal("playershop")
-                .then(Commands.literal("create").then(Commands.argument("pos", BlockPosArgument.blockPos())
-                    .then(Commands.argument("price", LongArgumentType.longArg(1,MAX_MONEY))
-                        .executes(c -> createChestShop(c.getSource().getServer(), c.getSource().getPlayerOrException(), BlockPosArgument.getLoadedBlockPos(c,"pos"), LongArgumentType.getLong(c,"price"))))))
-                .then(Commands.literal("remove").then(Commands.argument("pos", BlockPosArgument.blockPos())
-                    .executes(c -> removeChestShop(c.getSource().getServer(), c.getSource().getPlayerOrException(), BlockPosArgument.getLoadedBlockPos(c,"pos"))))));
-
-            dispatcher.register(Commands.literal("bsevent")
-                .then(Commands.literal("boss")
-                    .then(Commands.literal("spawn").requires(src -> src.hasPermission(2))
-                        .then(Commands.argument("reward", LongArgumentType.longArg(1, MAX_MONEY))
-                            .executes(c -> spawnBoss(c.getSource().getServer(), c.getSource().getPlayerOrException(), LongArgumentType.getLong(c,"reward"))))))
-                .then(Commands.literal("tournament")
-                    .then(Commands.literal("start").requires(src -> src.hasPermission(2))
-                        .then(Commands.argument("minutes", LongArgumentType.longArg(1, 10080))
-                            .then(Commands.argument("prize", LongArgumentType.longArg(1, MAX_MONEY))
-                                .executes(c -> startTournament(c.getSource().getServer(), c.getSource().getPlayerOrException(), LongArgumentType.getLong(c,"minutes"), LongArgumentType.getLong(c,"prize"))))))));
+        ServerTickEvents.END_SERVER_TICK.register(server -> {
+            tickTeleports(server);
+            if (++lottoTickCounter >= 1200) { lottoTickCounter = 0; tickWeeklyLotto(server); }
         });
+        CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {
+            dispatcher.register(Commands.literal("home")
+                    .then(Commands.literal("set").then(Commands.argument("name", StringArgumentType.word()).executes(c -> setHome(c.getSource().getServer(), c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "name")))))
+                    .then(Commands.literal("list").executes(c -> listHomes(c.getSource().getServer(), c.getSource().getPlayerOrException())))
+                    .then(Commands.literal("tp").then(Commands.argument("name", StringArgumentType.word()).executes(c -> teleportHome(c.getSource().getServer(), c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "name")))))
+                    .then(Commands.literal("delete").then(Commands.argument("name", StringArgumentType.word()).executes(c -> deleteHome(c.getSource().getServer(), c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "name"))))));
 
-        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
-            if ("1".equals(data(server).get(K + "maintenance", "0")) && !canAdmin(server, handler.player.getUUID())) {
-                handler.disconnect(Component.literal("BSBEconomy: Der Server befindet sich im Wartungsmodus. Bitte versuche es später erneut."));
-            }
+            dispatcher.register(Commands.literal("warp")
+                    .then(Commands.literal("list").executes(c -> listWarps(c.getSource().getServer(), c.getSource().getPlayerOrException())))
+                    .then(Commands.literal("tp").then(Commands.argument("name", StringArgumentType.word()).executes(c -> teleportWarp(c.getSource().getServer(), c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "name")))))
+                    .then(Commands.literal("set").requires(s -> s.hasPermission(2)).then(Commands.argument("name", StringArgumentType.word()).executes(c -> setWarp(c.getSource().getServer(), c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "name")))))
+                    .then(Commands.literal("delete").requires(s -> s.hasPermission(2)).then(Commands.argument("name", StringArgumentType.word()).executes(c -> deleteWarp(c.getSource().getServer(), c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "name"))))));
+
+            dispatcher.register(Commands.literal("guild")
+                    .then(Commands.literal("create").then(Commands.argument("name", StringArgumentType.word()).executes(c -> createGuild(c.getSource().getServer(), c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "name")))))
+                    .then(Commands.literal("invite").then(Commands.argument("player", EntityArgument.player()).executes(c -> inviteGuild(c.getSource().getServer(), c.getSource().getPlayerOrException(), EntityArgument.getPlayer(c, "player")))))
+                    .then(Commands.literal("accept").then(Commands.argument("name", StringArgumentType.word()).executes(c -> joinGuild(c.getSource().getServer(), c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "name")))))
+                    .then(Commands.literal("leave").executes(c -> leaveGuild(c.getSource().getServer(), c.getSource().getPlayerOrException())))
+                    .then(Commands.literal("deposit").then(Commands.argument("amount", com.mojang.brigadier.arguments.LongArgumentType.longArg(1)).executes(c -> guildMoney(c.getSource().getServer(), c.getSource().getPlayerOrException(), com.mojang.brigadier.arguments.LongArgumentType.getLong(c, "amount"), true))))
+                    .then(Commands.literal("withdraw").then(Commands.argument("amount", com.mojang.brigadier.arguments.LongArgumentType.longArg(1)).executes(c -> guildMoney(c.getSource().getServer(), c.getSource().getPlayerOrException(), com.mojang.brigadier.arguments.LongArgumentType.getLong(c, "amount"), false))))
+                    .then(Commands.literal("top").executes(c -> guildTop(c.getSource().getServer(), c.getSource().getPlayerOrException())))
+                    .then(Commands.literal("info").executes(c -> guildInfo(c.getSource().getServer(), c.getSource().getPlayerOrException()))));
+
+            dispatcher.register(Commands.literal("season").then(Commands.literal("info").executes(c -> seasonInfo(c.getSource().getServer(), c.getSource().getPlayerOrException())))
+                    .then(Commands.literal("claim").executes(c -> claimSeason(c.getSource().getServer(), c.getSource().getPlayerOrException()))));
+            dispatcher.register(Commands.literal("quest").then(Commands.literal("list").executes(c -> questList(c.getSource().getServer(), c.getSource().getPlayerOrException())))
+                    .then(Commands.literal("claim").then(Commands.argument("period", StringArgumentType.word()).executes(c -> claimQuest(c.getSource().getServer(), c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "period"))))));
+            dispatcher.register(Commands.literal("wheel")
+                    .then(Commands.literal("spin").executes(c -> spinWheel(c.getSource().getServer(), c.getSource().getPlayerOrException())))
+                    .then(Commands.literal("history").executes(c -> wheelHistory(c.getSource().getServer(), c.getSource().getPlayerOrException()))));
+            dispatcher.register(Commands.literal("lotto").then(Commands.literal("info").executes(c -> lottoInfo(c.getSource().getServer(), c.getSource().getPlayerOrException())))
+                    .then(Commands.literal("help").executes(c -> lottoHelp(c.getSource().getPlayerOrException())))
+                    .then(Commands.literal("history").executes(c -> lottoHistory(c.getSource().getServer(), c.getSource().getPlayerOrException())))
+                    .then(Commands.literal("winners").executes(c -> lottoWinners(c.getSource().getServer(), c.getSource().getPlayerOrException())))
+                    .then(Commands.literal("buy").executes(c -> buyTicket(c.getSource().getServer(), c.getSource().getPlayerOrException(), 0))
+                        .then(Commands.argument("number", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, 49))
+                            .executes(c -> buyTicket(c.getSource().getServer(), c.getSource().getPlayerOrException(), com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(c, "number")))))
+                    .then(Commands.literal("draw").requires(s -> s.hasPermission(2)).executes(c -> drawLotto(c.getSource().getServer(), c.getSource().getPlayerOrException()))));
         });
-        ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
-            MinecraftServer server = entity.level().getServer();
-            if (server != null && entity.getUUID().toString().equals(data(server).get(K + "boss:entity"))) {
-                rewardBoss(server, source.getEntity() instanceof ServerPlayer killer ? killer : null);
-            }
-        });
-        ServerTickEvents.END_SERVER_TICK.register(UltimateFinalManager::tick);
-        UseBlockCallback.EVENT.register((player, world, hand, hit) -> handleChestShop(player, world, hit));
     }
 
+    private static String homeKey(UUID id, String name) { return "home:" + id + ":" + name.toLowerCase(Locale.ROOT); }
+    private static String pos(ServerPlayer p) { return p.level().dimension().location() + "|" + p.getX() + "|" + p.getY() + "|" + p.getZ() + "|" + p.getYRot() + "|" + p.getXRot(); }
+    private static void msg(ServerPlayer p, String s) { p.sendSystemMessage(Component.literal("§6[BSBEconomy] §f" + s)); }
 
-    private static String shopKey(ServerLevel level, BlockPos pos) {
-        return K + "chestshop:" + level.dimension().location() + ":" + pos.getX() + ":" + pos.getY() + ":" + pos.getZ();
+    private static int setHome(MinecraftServer s, ServerPlayer p, String name) {
+        UltimateData d = data(s); String key = homeKey(p.getUUID(), name);
+        long count = d.entries().keySet().stream().filter(k -> k.startsWith("home:" + p.getUUID() + ":")).count();
+        if (d.get(key) == null && count >= 5) { msg(p, "Du kannst maximal 5 Homes speichern."); return 0; }
+        d.put(key, pos(p)); msg(p, "Home '" + name + "' gespeichert."); return 1;
     }
-    private static int createChestShop(MinecraftServer s, ServerPlayer owner, BlockPos pos, long price) {
-        if (!(owner.level() instanceof ServerLevel level) || !(level.getBlockEntity(pos) instanceof Container container)) {
-            tell(owner,"An dieser Position steht keine Kiste oder kein Container."); return 0;
-        }
-        ItemStack sample=ItemStack.EMPTY;
-        for(int i=0;i<container.getContainerSize();i++) if(!container.getItem(i).isEmpty()){sample=container.getItem(i);break;}
-        if(sample.isEmpty()){tell(owner,"Lege zuerst das Verkaufsitem in die Kiste.");return 0;}
-        String key=shopKey(level,pos); UltimateData d=data(s);
-        d.put(key+":owner",owner.getUUID().toString());
-        d.put(key+":item",BuiltInRegistries.ITEM.getKey(sample.getItem()).toString());
-        d.put(key+":price",Long.toString(price));
-        tell(owner,"Spieler-Kistenshop erstellt: "+sample.getHoverName().getString()+" für "+Money.format(price)+" pro Stack. Rechtsklick auf die Kiste verkauft einen Stack."); return 1;
+    private static int listHomes(MinecraftServer s, ServerPlayer p) {
+        String prefix = "home:" + p.getUUID() + ":"; List<String> names = data(s).entries().keySet().stream().filter(k -> k.startsWith(prefix)).map(k -> k.substring(prefix.length())).sorted().toList();
+        msg(p, names.isEmpty() ? "Du hast noch keine Homes. Nutze /home set <name>." : "Deine Homes: " + String.join(", ", names)); return 1;
     }
-    private static int removeChestShop(MinecraftServer s, ServerPlayer owner, BlockPos pos) {
-        if (!(owner.level() instanceof ServerLevel level)) return 0;
-        String key=shopKey(level,pos); UltimateData d=data(s);
-        if(!owner.getUUID().toString().equals(d.get(key+":owner")) && !canAdmin(s,owner.getUUID())) {tell(owner,"Nur der Besitzer oder ein Admin kann diesen Shop entfernen.");return 0;}
-        d.remove(key+":owner");d.remove(key+":item");d.remove(key+":price");tell(owner,"Kistenshop entfernt.");return 1;
+    private static int deleteHome(MinecraftServer s, ServerPlayer p, String name) { UltimateData d = data(s); String key = homeKey(p.getUUID(), name); if (d.get(key) == null) { msg(p, "Dieses Home existiert nicht."); return 0; } d.remove(key); msg(p, "Home gelöscht."); return 1; }
+    private static int teleportHome(MinecraftServer s, ServerPlayer p, String name) {
+        String value = data(s).get(homeKey(p.getUUID(), name)); if (value == null) { msg(p, "Home nicht gefunden. /home list"); return 0; }
+        return teleport(s, p, value, true);
     }
-    private static ActionResult handleChestShop(Player player, Level world, BlockHitResult hit) {
-        if (world.isClientSide() || !(player instanceof ServerPlayer buyer) || !(world instanceof ServerLevel level)) return ActionResult.PASS;
-        String key=shopKey(level,hit.getBlockPos()); UltimateData d=data(level.getServer());
-        String ownerText=d.get(key+":owner"); if(ownerText==null) return ActionResult.PASS;
-        if(player.isShiftKeyDown()) return ActionResult.PASS;
-        if(!(level.getBlockEntity(hit.getBlockPos()) instanceof Container container)) {tell(buyer,"Der Shop-Container fehlt.");return ActionResult.SUCCESS;}
-        UUID owner; try{owner=UUID.fromString(ownerText);}catch(Exception ex){tell(buyer,"Shopdaten sind ungültig.");return ActionResult.SUCCESS;}
-        long price=parse(d.get(key+":price","0"));
-        EconomyData eco=EconomyManager.data(level.getServer());
-        if(price<=0 || eco.get(buyer.getUUID())<price){tell(buyer,"Nicht genug Guthaben für diesen Kistenshop.");return ActionResult.SUCCESS;}
-        String wanted=d.get(key+":item",""); int slot=-1;
-        for(int i=0;i<container.getContainerSize();i++){
-            ItemStack stack=container.getItem(i);
-            if(!stack.isEmpty() && BuiltInRegistries.ITEM.getKey(stack.getItem()).toString().equals(wanted)){slot=i;break;}
-        }
-        if(slot<0){tell(buyer,"Der Shop ist ausverkauft.");return ActionResult.SUCCESS;}
-        ItemStack stored=container.getItem(slot); ItemStack sold=container.removeItem(slot,stored.getCount()); container.setChanged();
-        eco.set(buyer.getUUID(),eco.get(buyer.getUUID())-price); eco.set(owner,Math.min(MAX_MONEY,eco.get(owner)+price));
-        if(!buyer.getInventory().add(sold.copy())) buyer.drop(sold.copy(),false);
-        EconomyManager.sendBalance(level.getServer(),buyer);
-        ServerPlayer online=level.getServer().getPlayerList().getPlayer(owner); if(online!=null) EconomyManager.sendBalance(level.getServer(),online);
-        tell(buyer,"Gekauft: "+sold.getCount()+"x "+sold.getHoverName().getString()+" für "+Money.format(price)+".");
-        return ActionResult.SUCCESS;
-    }
-
-    private static int warn(MinecraftServer s, ServerPlayer actor, ServerPlayer target, String reason) {
-        String key=K+"warnings:"+target.getUUID(); String old=data(s).get(key,"");
-        String entry=LocalDateTime.now()+" | "+actor.getName().getString()+" | "+reason;
-        data(s).put(key,old.isEmpty()?entry:old+"\n"+entry);
-        tell(actor,"Verwarnung für "+target.getName().getString()+" gespeichert."); tell(target,"Du hast eine Verwarnung erhalten: "+reason); return 1;
-    }
-    private static int kick(ServerPlayer actor, ServerPlayer target, String reason) {
-        target.connection.disconnect(Component.literal("BSBEconomy-Moderation: "+reason));
-        tell(actor,target.getName().getString()+" wurde gekickt."); return 1;
-    }
-    private static int setBalance(MinecraftServer s, ServerPlayer actor, ServerPlayer target, long amount) {
-        EconomyData eco=EconomyManager.data(s); UltimateExpansionManager.recordBalance(s,target.getUUID(),"Admin-Korrektur durch "+actor.getName().getString());
-        eco.set(target.getUUID(),amount); EconomyManager.sendBalance(s,target); tell(actor,"Kontostand von "+target.getName().getString()+" auf "+Money.format(amount)+" gesetzt."); return 1;
-    }
-
-    private static int setRole(MinecraftServer s, ServerPlayer actor, ServerPlayer target, String requested) {
-        String r = requested.toLowerCase();
-        if (!List.of("player", "mod", "admin").contains(r)) { tell(actor,"Rollen: player, mod, admin."); return 0; }
-        if (target.getUUID().equals(BSBEconomy.OWNER_UUID)) { tell(actor,"Der Owner-Rang kann nicht geändert werden."); return 0; }
-        data(s).put(K + "role:" + target.getUUID(), r);
-        tell(actor,"Rolle von " + target.getName().getString() + " auf " + r + " gesetzt.");
-        tell(target,"Deine BSBEconomy-Rolle ist jetzt: " + r + "."); return 1;
-    }
-    private static int showRole(MinecraftServer s, ServerPlayer actor, ServerPlayer target) {
-        tell(actor,target.getName().getString() + " hat die Rolle: " + role(s,target.getUUID())); return 1;
-    }
-    private static int maintenance(MinecraftServer s, ServerPlayer actor, boolean enabled) {
-        if (!canAdmin(s, actor.getUUID())) { tell(actor,"Dafür brauchst du Admin-Rechte."); return 0; }
-        data(s).put(K + "maintenance", enabled ? "1" : "0");
-        for (ServerPlayer p : s.getPlayerList().getPlayers()) {
-            if (enabled && !canAdmin(s,p.getUUID())) p.connection.disconnect(Component.literal("BSBEconomy: Wartungsmodus wurde aktiviert."));
-            else tell(p, enabled ? "Wartungsmodus aktiviert." : "Wartungsmodus beendet.");
-        }
-        return 1;
-    }
-    private static int maintenanceStatus(MinecraftServer s, ServerPlayer p) {
-        tell(p,"Wartungsmodus: " + ("1".equals(data(s).get(K+"maintenance","0")) ? "AKTIV" : "aus")); return 1;
-    }
-
-    /** Creates a ZIP snapshot of the mod's SavedData files in the world's backups folder. */
-    private static int backup(MinecraftServer s, ServerPlayer actor) {
-        if (!canAdmin(s, actor.getUUID())) { tell(actor,"Dafür brauchst du Admin-Rechte."); return 0; }
-        Path world = s.getWorldPath(LevelResource.ROOT);
-        Path dataDir = world.resolve("data");
-        Path backupDir = world.resolve("backups").resolve("bsbeconomy");
-        String stamp = LocalDateTime.now().format(STAMP);
-        Path target = backupDir.resolve("BSBEconomy-" + stamp + ".zip");
+    private static int setWarp(MinecraftServer s, ServerPlayer p, String name) { data(s).put("warp:" + name.toLowerCase(Locale.ROOT), pos(p)); msg(p, "Warp '" + name + "' gesetzt."); return 1; }
+    private static int deleteWarp(MinecraftServer s, ServerPlayer p, String name) { data(s).remove("warp:" + name.toLowerCase(Locale.ROOT)); msg(p, "Warp entfernt, falls vorhanden."); return 1; }
+    private static int listWarps(MinecraftServer s, ServerPlayer p) { List<String> names = data(s).entries().keySet().stream().filter(k -> k.startsWith("warp:")).map(k -> k.substring(5)).sorted().toList(); msg(p, names.isEmpty() ? "Noch keine öffentlichen Warps gesetzt." : "Warps: " + String.join(", ", names)); return 1; }
+    private static int teleportWarp(MinecraftServer s, ServerPlayer p, String name) { String value = data(s).get("warp:" + name.toLowerCase(Locale.ROOT)); if (value == null) { msg(p, "Warp nicht gefunden."); return 0; } return teleport(s, p, value, false); }
+    private static int teleport(MinecraftServer s, ServerPlayer p, String encoded, boolean paid) {
         try {
-            Files.createDirectories(backupDir);
-            int copied = 0;
-            try (OutputStream file = Files.newOutputStream(target); ZipOutputStream zip = new ZipOutputStream(file)) {
-                if (Files.isDirectory(dataDir)) {
-                    try (var stream = Files.list(dataDir)) {
-                        for (Path source : stream.filter(Files::isRegularFile)
-                                .filter(p -> p.getFileName().toString().startsWith("bsbeconomy"))
-                                .toList()) {
-                            zip.putNextEntry(new ZipEntry(source.getFileName().toString()));
-                            Files.copy(source, zip); zip.closeEntry(); copied++;
-                        }
-                    }
-                }
-            }
-            if (copied == 0) { Files.deleteIfExists(target); tell(actor,"Keine BSBEconomy-Speicherdateien gefunden. Bitte nach einem Speichervorgang erneut versuchen."); return 0; }
-            tell(actor,"Backup erstellt: world/backups/bsbeconomy/BSBEconomy-" + stamp + ".zip (" + copied + " Dateien).");
-            BSBEconomy.LOGGER.info("BSBEconomy backup created at {}", target.toAbsolutePath());
+            String[] a = encoded.split("\\|");
+            ResourceLocation loc = ResourceLocation.parse(a[0]);
+            ServerLevel level = s.getLevel(ResourceKey.create(Registries.DIMENSION, loc));
+            if (level == null) { msg(p, "Die gespeicherte Dimension ist nicht verfügbar."); return 0; }
+            double x = Double.parseDouble(a[1]), y = Double.parseDouble(a[2]), z = Double.parseDouble(a[3]);
+            long cost = paid ? Math.max(HOME_BASE_COST, Math.round(Math.sqrt(p.distanceToSqr(x, y, z)) * 0.5)) : 0;
+            if (EconomyManager.data(s).get(p.getUUID()) < cost) { msg(p, "Teleport kostet " + Money.format(cost) + ". Dein Guthaben reicht nicht."); return 0; }
+            PENDING_TP.put(p.getUUID(), new PendingTeleport(encoded, paid, p.getX(), p.getY(), p.getZ(), 60));
+            msg(p, "Teleport startet in 3 Sekunden. Bewege dich nicht – Kosten: " + Money.format(cost) + ".");
             return 1;
-        } catch (IOException ex) {
-            BSBEconomy.LOGGER.error("BSBEconomy backup failed", ex);
-            tell(actor,"Backup fehlgeschlagen. Details stehen im Server-Log."); return 0;
+        } catch (Exception ex) { msg(p, "Teleport fehlgeschlagen: gespeicherter Ort ist ungültig."); BSBEconomy.LOGGER.warn("Ungültiger BSBEconomy-Teleport", ex); return 0; }
+    }
+
+    private static void tickTeleports(MinecraftServer server) {
+        var iterator = PENDING_TP.entrySet().iterator();
+        while (iterator.hasNext()) {
+            var entry = iterator.next();
+            ServerPlayer player = server.getPlayerList().getPlayer(entry.getKey());
+            PendingTeleport pending = entry.getValue();
+            if (player == null) { iterator.remove(); continue; }
+            if (player.distanceToSqr(pending.x(), pending.y(), pending.z()) > 0.16) {
+                msg(player, "Teleport abgebrochen – du hast dich bewegt."); iterator.remove(); continue;
+            }
+            int left = pending.ticks() - 1;
+            if (left > 0) { entry.setValue(new PendingTeleport(pending.encoded(), pending.paid(), pending.x(), pending.y(), pending.z(), left)); continue; }
+            iterator.remove();
+            try {
+                String[] a = pending.encoded().split("\\|");
+                ResourceLocation loc = ResourceLocation.parse(a[0]);
+                ServerLevel level = server.getLevel(ResourceKey.create(Registries.DIMENSION, loc));
+                if (level == null) { msg(player, "Teleport-Ziel ist nicht verfügbar."); continue; }
+                double x = Double.parseDouble(a[1]), y = Double.parseDouble(a[2]), z = Double.parseDouble(a[3]);
+                long cost = pending.paid() ? Math.max(HOME_BASE_COST, Math.round(Math.sqrt(player.distanceToSqr(x, y, z)) * 0.5)) : 0;
+                EconomyData eco = EconomyManager.data(server);
+                if (eco.get(player.getUUID()) < cost) { msg(player, "Teleport abgebrochen – Guthaben reicht nicht mehr."); continue; }
+                if (cost > 0) eco.set(player.getUUID(), eco.get(player.getUUID()) - cost);
+                player.teleportTo(level, x, y, z, Set.<Relative>of(), Float.parseFloat(a[4]), Float.parseFloat(a[5]), true);
+                EconomyManager.sendBalance(server, player);
+                msg(player, "Teleport erfolgreich" + (cost > 0 ? " – bezahlt: " + Money.format(cost) : " – kostenlos") + ".");
+            } catch (Exception ex) { msg(player, "Teleport fehlgeschlagen."); }
         }
     }
 
-    private static int spawnBoss(MinecraftServer s, ServerPlayer admin, long reward) {
-        ServerLevel level = admin.serverLevel();
-        BlockPos pos = admin.blockPosition().offset(3,0,3);
-        var boss = EntityType.WARDEN.spawn(level, pos, MobSpawnType.EVENT);
-        if (boss == null) { tell(admin,"Boss konnte nicht gespawnt werden."); return 0; }
-        boss.setCustomName(Component.literal("§6BSBEconomy Event-Boss"));
-        boss.setCustomNameVisible(true);
-        data(s).put(K+"boss:entity",boss.getUUID().toString());
-        data(s).put(K+"boss:reward",Long.toString(reward));
-        data(s).put(K+"boss:dimension",level.dimension().location().toString());
-        for (ServerPlayer p : s.getPlayerList().getPlayers()) tell(p,"Event-Boss ist erschienen! Besiege ihn. Belohnung: " + Money.format(reward));
+    private static String guildOf(UltimateData d, UUID id) { return d.get("guildmember:" + id); }
+    private static int createGuild(MinecraftServer s, ServerPlayer p, String name) {
+        UltimateData d = data(s); if (guildOf(d, p.getUUID()) != null) { msg(p, "Du bist bereits in einer Gilde."); return 0; }
+        String n = name.toLowerCase(Locale.ROOT); if (n.length() < 3 || n.length() > 16 || d.get("guild:" + n) != null) { msg(p, "Name ungültig oder bereits vergeben (3–16 Zeichen). "); return 0; }
+        d.put("guild:" + n, p.getUUID().toString()); d.put("guildmember:" + p.getUUID(), n); d.put("guildbank:" + n, "0"); d.put("guildname:" + n, name); msg(p, "Gilde '" + name + "' erstellt. Du bist Anführer."); return 1;
+    }
+    private static int inviteGuild(MinecraftServer s, ServerPlayer p, ServerPlayer target) {
+        UltimateData d = data(s); String g = guildOf(d, p.getUUID()); if (g == null || !d.get("guild:" + g, "").equals(p.getUUID().toString())) { msg(p, "Nur der Gilden-Anführer kann aktuell einladen."); return 0; }
+        d.put("guildinvite:" + target.getUUID(), g); msg(target, "Du wurdest in die Gilde '" + d.get("guildname:" + g, g) + "' eingeladen. Nutze /guild accept " + g + "."); msg(p, "Einladung gesendet."); return 1;
+    }
+    private static int joinGuild(MinecraftServer s, ServerPlayer p, String name) {
+        UltimateData d = data(s); String g = name.toLowerCase(Locale.ROOT); if (guildOf(d, p.getUUID()) != null || !g.equals(d.get("guildinvite:" + p.getUUID()))) { msg(p, "Keine passende Einladung vorhanden oder du bist schon in einer Gilde."); return 0; }
+        d.put("guildmember:" + p.getUUID(), g); d.remove("guildinvite:" + p.getUUID()); msg(p, "Du bist der Gilde beigetreten."); return 1;
+    }
+    private static int leaveGuild(MinecraftServer s, ServerPlayer p) { UltimateData d = data(s); String g = guildOf(d, p.getUUID()); if (g == null) { msg(p, "Du bist in keiner Gilde."); return 0; } if (d.get("guild:" + g, "").equals(p.getUUID().toString())) { msg(p, "Der Anführer muss die Gilde zuerst übertragen oder auflösen."); return 0; } d.remove("guildmember:" + p.getUUID()); msg(p, "Du hast die Gilde verlassen."); return 1; }
+    private static int guildMoney(MinecraftServer s, ServerPlayer p, long amount, boolean deposit) {
+        UltimateData d = data(s); String g = guildOf(d, p.getUUID()); if (g == null) { msg(p, "Du bist in keiner Gilde."); return 0; }
+        long wallet = EconomyManager.data(s).get(p.getUUID()), bank = Long.parseLong(d.get("guildbank:" + g, "0"));
+        if (deposit) { if (wallet < amount) { msg(p, "Nicht genug Guthaben."); return 0; } EconomyManager.data(s).set(p.getUUID(), wallet - amount); d.put("guildbank:" + g, Long.toString(Math.addExact(bank, amount))); }
+        else { if (!d.get("guild:" + g, "").equals(p.getUUID().toString())) { msg(p, "Nur der Anführer darf Geld abheben."); return 0; } if (bank < amount) { msg(p, "Die Gildenbank hat nicht genug Guthaben."); return 0; } d.put("guildbank:" + g, Long.toString(bank - amount)); EconomyManager.data(s).set(p.getUUID(), Math.addExact(wallet, amount)); }
+        EconomyManager.sendBalance(s, p); msg(p, (deposit ? "Eingezahlt: " : "Abgehoben: ") + Money.format(amount)); return 1;
+    }
+    private static int guildInfo(MinecraftServer s, ServerPlayer p) { UltimateData d = data(s); String g = guildOf(d, p.getUUID()); if (g == null) { msg(p, "Du bist in keiner Gilde."); return 0; } long members = d.entries().entrySet().stream().filter(e -> e.getKey().startsWith("guildmember:") && e.getValue().equals(g)).count(); msg(p, d.get("guildname:" + g, g) + " | Mitglieder: " + members + " | Bank: " + Money.format(Long.parseLong(d.get("guildbank:" + g, "0"))) + " | Anführer: " + d.get("guild:" + g)); return 1; }
+    private static int guildTop(MinecraftServer s, ServerPlayer p) { List<String> rows = data(s).entries().entrySet().stream().filter(e -> e.getKey().startsWith("guildbank:")).sorted(Comparator.comparingLong((java.util.Map.Entry<String,String> e) -> Long.parseLong(e.getValue())).reversed()).limit(5).map(e -> data(s).get("guildname:" + e.getKey().substring(10), e.getKey().substring(10)) + " – " + Money.format(Long.parseLong(e.getValue()))).toList(); msg(p, rows.isEmpty() ? "Noch keine Gilden." : "Gilden-Bestenliste: " + String.join(" | ", rows)); return 1; }
+
+    public static void recordSale(MinecraftServer s, ServerPlayer p, int items, long earned) {
+        UltimateData d = data(s); UUID id = p.getUUID();
+        d.put("quest:week:items:" + id, Long.toString(Long.parseLong(d.get("quest:week:items:" + id, "0")) + items));
+        d.put("quest:month:earned:" + id, Long.toString(Long.parseLong(d.get("quest:month:earned:" + id, "0")) + earned));
+        d.put("seasonxp:" + id, Long.toString(Long.parseLong(d.get("seasonxp:" + id, "0")) + Math.max(1, earned / 10)));
+    }
+    private static int seasonInfo(MinecraftServer s, ServerPlayer p) { UltimateData d = data(s); long xp = Long.parseLong(d.get("seasonxp:" + p.getUUID(), "0")); long tier = xp / 1000; msg(p, "Saisonpass – Saison 1 | XP: " + xp + " | Freigeschaltete Stufen: " + tier + " | /season claim holt deine nächste freie Belohnung ab."); return 1; }
+    private static int claimSeason(MinecraftServer s, ServerPlayer p) {
+        UltimateData d = data(s); UUID id = p.getUUID(); long xp = Long.parseLong(d.get("seasonxp:" + id, "0")); long unlocked = xp / 1000; long claimed = Long.parseLong(d.get("seasonclaimed:" + id, "0"));
+        if (claimed >= unlocked) { msg(p, "Noch keine neue Saison-Belohnung freigeschaltet. Sammle Saison-XP durch Verkäufe."); return 0; }
+        long reward = 200L + (claimed + 1) * 50L; EconomyData eco = EconomyManager.data(s); eco.set(id, Math.addExact(eco.get(id), reward)); d.put("seasonclaimed:" + id, Long.toString(claimed + 1)); EconomyManager.sendBalance(s, p); msg(p, "Saison-Stufe " + (claimed + 1) + " abgeholt: " + Money.format(reward) + "!"); return 1;
+    }
+    private static int questList(MinecraftServer s, ServerPlayer p) {
+        UltimateData d = data(s); UUID id = p.getUUID(); long sold = Long.parseLong(d.get("quest:week:items:" + id, "0")); long earned = Long.parseLong(d.get("quest:month:earned:" + id, "0"));
+        msg(p, "Wochenquest: 100 Items verkaufen (" + Math.min(sold, 100) + "/100, Belohnung 500). Monatsquest: 10.000 Münzen durch Verkäufe verdienen (" + Math.min(earned, 10_000) + "/10.000, Belohnung 2.500)."); return 1;
+    }
+    private static int claimQuest(MinecraftServer s, ServerPlayer p, String period) {
+        boolean weekly = period.equalsIgnoreCase("weekly"); boolean monthly = period.equalsIgnoreCase("monthly");
+        if (!weekly && !monthly) { msg(p, "Nutze /quest claim weekly oder /quest claim monthly."); return 0; }
+        LocalDate now = LocalDate.now(); String stamp = weekly ? now.get(WeekFields.ISO.weekBasedYear()) + "-W" + now.get(WeekFields.ISO.weekOfWeekBasedYear()) : now.getYear() + "-" + now.getMonthValue();
+        UltimateData d = data(s); UUID id = p.getUUID(); String key = "questclaim:" + period.toLowerCase(Locale.ROOT) + ":" + id;
+        if (stamp.equals(d.get(key))) { msg(p, "Diese Quest-Belohnung hast du in diesem Zeitraum bereits abgeholt."); return 0; }
+        long progress = Long.parseLong(d.get(weekly ? "quest:week:items:" + id : "quest:month:earned:" + id, "0")); long required = weekly ? 100 : 10_000;
+        if (progress < required) { msg(p, "Quest noch nicht abgeschlossen. Fortschritt: " + progress + "/" + required + "."); return 0; }
+        long reward = weekly ? 500 : 2_500; EconomyData eco = EconomyManager.data(s); eco.set(id, Math.addExact(eco.get(id), reward)); d.put(key, stamp); d.put(weekly ? "quest:week:items:" + id : "quest:month:earned:" + id, "0"); EconomyManager.sendBalance(s, p); ProgressManager.addXp(s, p, weekly ? 100 : 500); msg(p, "Quest abgeschlossen! Belohnung: " + Money.format(reward) + " + Saison-XP."); return 1;
+    }
+
+    private static int spinWheel(MinecraftServer s, ServerPlayer p) {
+        UltimateData d = data(s);
+        long day = LocalDate.now().toEpochDay();
+        String key = "wheel:" + p.getUUID();
+        if (Long.toString(day).equals(d.get(key))) { msg(p, "Dein Gratis-Dreh ist bereits verbraucht. Komm morgen wieder!"); return 0; }
+        long[] rewards = {25, 50, 75, 100, 150, 250, 500, WHEEL_MAX_REWARD};
+        boolean jackpot = RANDOM.nextInt(250) == 0;
+        long prize = jackpot ? 10_000L : rewards[RANDOM.nextInt(rewards.length)];
+        d.put(key, Long.toString(day));
+        String historyKey = "wheel:history:" + p.getUUID();
+        String history = d.get(historyKey, "");
+        String entry = LocalDate.now() + "=" + prize;
+        String[] old = history.isEmpty() ? new String[0] : history.split("\\|");
+        List<String> next = new ArrayList<>(); next.add(entry);
+        for (int i = 0; i < Math.min(9, old.length); i++) next.add(old[i]);
+        d.put(historyKey, String.join("|", next));
+        EconomyData eco = EconomyManager.data(s);
+        eco.set(p.getUUID(), Math.addExact(eco.get(p.getUUID()), prize));
+        EconomyManager.sendBalance(s, p); ProgressManager.addXp(s, p, 10);
+        msg(p, jackpot ? "JACKPOT! Glücksrad: " + Money.format(prize) + " gewonnen!" : "Glücksrad: Du hast " + Money.format(prize) + " gewonnen!");
+        return 1;
+    }
+    private static int lottoInfo(MinecraftServer s, ServerPlayer p) {
+        UltimateData d = data(s); long jackpot = Long.parseLong(d.get("lotto:jackpot", Long.toString(LOTTO_START_JACKPOT)));
+        msg(p, "Lotto-Jackpot: " + Money.format(jackpot) + " | Ticket: " + Money.format(LOTTO_TICKET_COST) + " | Ziehung: wöchentlich.");
+        msg(p, "Nutze /lotto buy für Zufallszahl oder /lotto buy <1-49> für deine Zahl.");
+        String last = d.get("lotto:last_draw", "Noch keine Ziehung"); msg(p, "Letzte Ziehung: " + last);
+        return 1;
+    }
+    private static int wheelHistory(MinecraftServer s, ServerPlayer p) {
+        String history = data(s).get("wheel:history:" + p.getUUID(), "");
+        msg(p, history.isEmpty() ? "Noch keine Drehungen gespeichert." : "Letzte Glücksrad-Drehungen: " + history.replace("|", " · "));
+        return 1;
+    }
+    private static int lottoHistory(MinecraftServer s, ServerPlayer p) {
+        String history = data(s).get("lotto:history", "");
+        msg(p, history.isEmpty() ? "Noch keine Ziehungen gespeichert." : "Ziehungsverlauf: " + history.replace("\n", " | "));
+        return 1;
+    }
+    private static int lottoWinners(MinecraftServer s, ServerPlayer p) {
+        msg(p, "Letzte Gewinner: " + data(s).get("lotto:last_winners", "Keine Gewinner bei der letzten Ziehung."));
+        return 1;
+    }
+    private static int lottoHelp(ServerPlayer p) {
+        msg(p, "/lotto info – Jackpot und letzte Ziehung anzeigen");
+        msg(p, "/lotto buy – Ticket mit Zufallszahl kaufen");
+        msg(p, "/lotto buy <1-49> – Ticket mit eigener Zahl kaufen");
+        msg(p, "Die Ziehung erfolgt automatisch wöchentlich; Admins können /lotto draw nutzen.");
+        return 1;
+    }
+    private static int buyTicket(MinecraftServer s, ServerPlayer p, int chosenNumber) {
+        UltimateData d = data(s); EconomyData eco = EconomyManager.data(s); long balance = eco.get(p.getUUID());
+        if (balance < LOTTO_TICKET_COST) { msg(p, "Ein Ticket kostet " + Money.format(LOTTO_TICKET_COST) + ". Nicht genug Guthaben."); return 0; }
+        int number = chosenNumber == 0 ? RANDOM.nextInt(49) + 1 : chosenNumber;
+        eco.set(p.getUUID(), balance - LOTTO_TICKET_COST);
+        long jackpot = Long.parseLong(d.get("lotto:jackpot", Long.toString(LOTTO_START_JACKPOT)));
+        d.put("lotto:jackpot", Long.toString(Math.addExact(jackpot, LOTTO_TICKET_COST)));
+        String key = "lotto:tickets:" + p.getUUID(); d.put(key, d.get(key, "") + number + ",");
+        EconomyManager.sendBalance(s, p); msg(p, "Lotto-Ticket gekauft! Deine Zahl: " + number + ". Viel Glück!");
+        return 1;
+    }
+    private static void tickWeeklyLotto(MinecraftServer s) {
+        LocalDate now = LocalDate.now();
+        String week = now.get(WeekFields.ISO.weekBasedYear()) + "-W" + now.get(WeekFields.ISO.weekOfWeekBasedYear());
+        UltimateData d = data(s); String last = d.get("lotto:last_week", "");
+        if (last.isEmpty()) { d.put("lotto:last_week", week); return; }
+        if (!last.equals(week)) {
+            boolean tickets = d.entries().keySet().stream().anyMatch(k -> k.startsWith("lotto:tickets:"));
+            d.put("lotto:last_week", week);
+            if (tickets) drawLotto(s, null);
+            else d.put("lotto:last_draw", now + " – keine Tickets");
+        }
+    }
+    private static int drawLotto(MinecraftServer s, ServerPlayer p) {
+        UltimateData d = data(s); int winning = RANDOM.nextInt(49) + 1; List<UUID> winners = new ArrayList<>();
+        for (var ticketEntry : d.entries().entrySet()) {
+            if (!ticketEntry.getKey().startsWith("lotto:tickets:")) continue;
+            for (String ticket : ticketEntry.getValue().split(",")) if (ticket.equals(Integer.toString(winning))) {
+                try { winners.add(UUID.fromString(ticketEntry.getKey().substring("lotto:tickets:".length()))); } catch (IllegalArgumentException ignored) {}
+                break;
+            }
+        }
+        long jackpot = Long.parseLong(d.get("lotto:jackpot", Long.toString(LOTTO_START_JACKPOT)));
+        String outcome;
+        if (!winners.isEmpty()) {
+            long share = jackpot / winners.size(); EconomyData eco = EconomyManager.data(s);
+            for (UUID winnerId : winners) {
+                eco.set(winnerId, Math.addExact(eco.get(winnerId), share));
+                ServerPlayer online = s.getPlayerList().getPlayer(winnerId);
+                if (online != null) { EconomyManager.sendBalance(s, online); msg(online, "Lotto-Gewinn! Zahl " + winning + " – du erhältst " + Money.format(share)); }
+            }
+            d.put("lotto:jackpot", Long.toString(LOTTO_START_JACKPOT));
+            outcome = LocalDate.now() + " – Zahl " + winning + " – " + winners.size() + " Gewinner";
+        } else outcome = LocalDate.now() + " – Zahl " + winning + " – kein Gewinner";
+        d.put("lotto:last_draw", outcome);
+        if (!winners.isEmpty()) {
+            List<String> winnerNames = new ArrayList<>();
+            for (UUID winnerId : winners) {
+                ServerPlayer onlineWinner = s.getPlayerList().getPlayer(winnerId);
+                winnerNames.add(onlineWinner != null ? onlineWinner.getName().getString() : winnerId.toString());
+            }
+            d.put("lotto:last_winners", String.join(", ", winnerNames));
+        } else d.put("lotto:last_winners", "Keine Gewinner");
+        String oldHistory = d.get("lotto:history", "");
+        d.put("lotto:history", outcome + (oldHistory.isEmpty() ? "" : "\n" + oldHistory));
+        for (ServerPlayer online : s.getPlayerList().getPlayers()) msg(online, "Lotto-Ziehung: " + outcome + (winners.isEmpty() ? ". Jackpot wächst weiter!" : ". Jackpot wurde verteilt!"));
+        for (String key : new ArrayList<>(d.entries().keySet())) if (key.startsWith("lotto:tickets:")) d.remove(key);
         return 1;
     }
 
-    private static void rewardBoss(MinecraftServer s, ServerPlayer killer) {
-        UltimateData d=data(s); String tracked=d.get(K+"boss:entity");
-        if (tracked==null) return;
-        long reward=parse(d.get(K+"boss:reward","0"));
-        if (killer != null) {
-            EconomyData eco=EconomyManager.data(s); eco.set(killer.getUUID(),Math.min(MAX_MONEY,eco.get(killer.getUUID())+reward));
-            EconomyManager.sendBalance(s,killer); tell(killer,"Event-Boss besiegt! Belohnung: +"+Money.format(reward));
-        }
-        for (ServerPlayer p:s.getPlayerList().getPlayers()) if (p != killer) tell(p,"Der Event-Boss wurde besiegt" + (killer == null ? "." : " von " + killer.getName().getString() + "."));
-        d.remove(K+"boss:entity"); d.remove(K+"boss:reward");
-    }
-
-    private static int startTournament(MinecraftServer s, ServerPlayer admin, long minutes, long prize) {
-        UltimateData d=data(s);
-        d.put(K+"tournament:ends",Long.toString(s.overworld().getGameTime()+minutes*1200L));
-        d.put(K+"tournament:prize",Long.toString(prize));
-        d.put(K+"tournament:active","1");
-        for (ServerPlayer p : s.getPlayerList().getPlayers()) tell(p,"Turnier gestartet! Dauer: " + minutes + " Minuten. Preisgeld: " + Money.format(prize) + ". /bsevent tournament join");
-        tell(admin,"Turnier-Timer gestartet."); return 1;
-    }
-
-    private static void tick(MinecraftServer s) {
-        UltimateData d=data(s);
-        // Schatzsuche: Die erste Person, die den vom Admin gesetzten Fundort erreicht, gewinnt.
-        String treasureDim=d.get("ux:treasure:dimension");
-        if (treasureDim!=null) {
-            double tx=parseDouble(d.get("ux:treasure:x","0")), ty=parseDouble(d.get("ux:treasure:y","0")), tz=parseDouble(d.get("ux:treasure:z","0"));
-            for (ServerPlayer player:s.getPlayerList().getPlayers()) {
-                if (player.level().dimension().location().toString().equals(treasureDim) && player.distanceToSqr(tx,ty,tz)<=9.0) {
-                    long reward=1000; EconomyData eco=EconomyManager.data(s);
-                    eco.set(player.getUUID(),Math.min(MAX_MONEY,eco.get(player.getUUID())+reward));
-                    EconomyManager.sendBalance(s,player); tell(player,"Schatz gefunden! Belohnung: +"+Money.format(reward));
-                    for (ServerPlayer online:s.getPlayerList().getPlayers()) if (online!=player) tell(online,player.getName().getString()+" hat den Schatz gefunden!");
-                    d.remove("ux:treasure:dimension"); d.remove("ux:treasure:x"); d.remove("ux:treasure:y"); d.remove("ux:treasure:z");
-                    d.remove("ux:treasure:code"); d.remove("ux:treasure:hint"); break;
-                }
-            }
-        }
-        if ("1".equals(d.get(K+"tournament:active","0")) && s.overworld().getGameTime()>=parse(d.get(K+"tournament:ends","0"))) finishTournament(s);
-    }
-    private static void finishTournament(MinecraftServer s) {
-        UltimateData d=data(s); long prize=parse(d.get(K+"tournament:prize","0"));
-        List<Map.Entry<String,String>> ranking=d.entries().entrySet().stream()
-            .filter(e->e.getKey().startsWith("ux:tournament:score:"))
-            .sorted(Comparator.comparingLong((Map.Entry<String,String> e)->parse(e.getValue())).reversed()).limit(3).toList();
-        int[] shares={60,30,10}; int paid=0;
-        for(int i=0;i<ranking.size();i++) {
-            try {
-                UUID id=UUID.fromString(ranking.get(i).getKey().substring("ux:tournament:score:".length()));
-                long amount=prize*shares[i]/100; EconomyData eco=EconomyManager.data(s);
-                eco.set(id,Math.min(MAX_MONEY,eco.get(id)+amount));
-                ServerPlayer online=s.getPlayerList().getPlayer(id);
-                if(online!=null){EconomyManager.sendBalance(s,online);tell(online,"Turnier beendet! Platz "+(i+1)+": +"+Money.format(amount));}
-                paid++;
-            } catch(Exception ignored) {}
-        }
-        d.put(K+"tournament:active","0");
-        for(ServerPlayer p:s.getPlayerList().getPlayers()) tell(p,"Turnier beendet. Preisgelder wurden an "+paid+" Plätze ausgezahlt.");
-    }
-    private static long parse(String s) { try{return Long.parseLong(s);}catch(Exception e){return 0;} }
-    private static double parseDouble(String s) { try{return Double.parseDouble(s);}catch(Exception e){return 0;} }
 }
