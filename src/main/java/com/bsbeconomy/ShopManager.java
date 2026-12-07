@@ -72,7 +72,7 @@ public final class ShopManager {
             ItemStack stack = new ItemStack(item, n);
             if (!player.getInventory().add(stack)) {
                 // Inventar voll: Rest vor die Fuesse legen, damit nichts verloren geht.
-                player.giveOrDropStack(stack);
+                player.getInventory().offerOrDrop(stack);
             }
             remaining -= n;
         }
