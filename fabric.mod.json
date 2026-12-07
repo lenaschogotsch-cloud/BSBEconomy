@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "bsbeconomy",
+  "version": "${version}",
+  "name": "BSBEconomy",
+  "description": "Eine Economy-Mod mit eigenem, modernem Menue statt Vanilla-Look.",
+  "authors": ["Lenascho12345"],
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["com.bsbeconomy.BSBEconomy"],
+    "client": ["com.bsbeconomy.client.BSBEconomyClient"]
+  },
+  "depends": {
+    "fabricloader": ">=0.19.5",
+    "minecraft": "~26.3",
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}
