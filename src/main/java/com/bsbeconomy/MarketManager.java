@@ -7,6 +7,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.Prediction;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
@@ -86,12 +87,12 @@ public final class MarketManager {
         ItemStack stack = new ItemStack(item, amount);
         economy.set(buyer.getUUID(), economy.get(buyer.getUUID()) - price);
         economy.set(seller, economy.get(seller) + price);
-        if (!buyer.getInventory().add(stack)) buyer.drop(stack, false);
+        if (!buyer.getInventory().add(stack)) buyer.drop(stack, false, Prediction.SERVER_ONLY);
         remove(d, listing);
         EconomyManager.sendBalance(server, buyer);
         ServerPlayer sellerOnline = server.getPlayerList().getPlayer(seller);
         if (sellerOnline != null) { EconomyManager.sendBalance(server, sellerOnline); tell(sellerOnline, buyer.getName().getString() + " hat dein Angebot #" + listing + " gekauft."); }
-        tell(buyer, "Gekauft: " + amount + "x " + item.getName().getString() + " für " + Money.format(price) + ".");
+        tell(buyer, "Gekauft: " + amount + "x " + new ItemStack(item).getHoverName().getString() + " für " + Money.format(price) + ".");
         sendAll(server);
     }
 
@@ -103,7 +104,7 @@ public final class MarketManager {
         try {
             var item = BuiltInRegistries.ITEM.getValue(Identifier.parse(itemId));
             int amount = (int)parse(d.get(key("count:", listing), "1"), 1);
-            if (item != null && item != Items.AIR) { ItemStack stack = new ItemStack(item, amount); if (!player.getInventory().add(stack)) player.drop(stack, false); }
+            if (item != null && item != Items.AIR) { ItemStack stack = new ItemStack(item, amount); if (!player.getInventory().add(stack)) player.drop(stack, false, Prediction.SERVER_ONLY); }
         } catch (Exception ignored) { }
         remove(d, listing); tell(player, "Angebot entfernt; Items zurückgegeben."); sendAll(server);
     }
