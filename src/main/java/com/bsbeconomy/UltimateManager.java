@@ -18,7 +18,7 @@ import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.EntityArgument;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -35,7 +35,6 @@ public final class UltimateManager {
     private static final long WHEEL_MAX_REWARD = 750;
     private static final long LOTTO_TICKET_COST = 100;
     private static final long LOTTO_START_JACKPOT = 5_000;
-    private static int lottoTickCounter = 0;
 
     public static UltimateData data(MinecraftServer server) {
         return server.getDataStorage().computeIfAbsent(UltimateData.TYPE);
@@ -44,7 +43,6 @@ public final class UltimateManager {
     public static void init() {
         ServerTickEvents.END_SERVER_TICK.register(server -> {
             tickTeleports(server);
-            if (++lottoTickCounter >= 1200) { lottoTickCounter = 0; tickWeeklyLotto(server); }
         });
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {
             dispatcher.register(Commands.literal("home")
@@ -56,8 +54,8 @@ public final class UltimateManager {
             dispatcher.register(Commands.literal("warp")
                     .then(Commands.literal("list").executes(c -> listWarps(c.getSource().getServer(), c.getSource().getPlayerOrException())))
                     .then(Commands.literal("tp").then(Commands.argument("name", StringArgumentType.word()).executes(c -> teleportWarp(c.getSource().getServer(), c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "name")))))
-                    .then(Commands.literal("set").requires(s -> s.hasPermission(2)).then(Commands.argument("name", StringArgumentType.word()).executes(c -> setWarp(c.getSource().getServer(), c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "name")))))
-                    .then(Commands.literal("delete").requires(s -> s.hasPermission(2)).then(Commands.argument("name", StringArgumentType.word()).executes(c -> deleteWarp(c.getSource().getServer(), c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "name"))))));
+                    .then(Commands.literal("set").requires(Commands.hasPermission(Commands.LEVEL_ADMINS)).then(Commands.argument("name", StringArgumentType.word()).executes(c -> setWarp(c.getSource().getServer(), c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "name")))))
+                    .then(Commands.literal("delete").requires(Commands.hasPermission(Commands.LEVEL_ADMINS)).then(Commands.argument("name", StringArgumentType.word()).executes(c -> deleteWarp(c.getSource().getServer(), c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "name"))))));
 
             dispatcher.register(Commands.literal("guild")
                     .then(Commands.literal("create").then(Commands.argument("name", StringArgumentType.word()).executes(c -> createGuild(c.getSource().getServer(), c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "name")))))
@@ -76,19 +74,12 @@ public final class UltimateManager {
             dispatcher.register(Commands.literal("wheel")
                     .then(Commands.literal("spin").executes(c -> spinWheel(c.getSource().getServer(), c.getSource().getPlayerOrException())))
                     .then(Commands.literal("history").executes(c -> wheelHistory(c.getSource().getServer(), c.getSource().getPlayerOrException()))));
-            dispatcher.register(Commands.literal("lotto").then(Commands.literal("info").executes(c -> lottoInfo(c.getSource().getServer(), c.getSource().getPlayerOrException())))
-                    .then(Commands.literal("help").executes(c -> lottoHelp(c.getSource().getPlayerOrException())))
-                    .then(Commands.literal("history").executes(c -> lottoHistory(c.getSource().getServer(), c.getSource().getPlayerOrException())))
-                    .then(Commands.literal("winners").executes(c -> lottoWinners(c.getSource().getServer(), c.getSource().getPlayerOrException())))
-                    .then(Commands.literal("buy").executes(c -> buyTicket(c.getSource().getServer(), c.getSource().getPlayerOrException(), 0))
-                        .then(Commands.argument("number", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, 49))
-                            .executes(c -> buyTicket(c.getSource().getServer(), c.getSource().getPlayerOrException(), com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(c, "number")))))
-                    .then(Commands.literal("draw").requires(s -> s.hasPermission(2)).executes(c -> drawLotto(c.getSource().getServer(), c.getSource().getPlayerOrException()))));
+
         });
     }
 
     private static String homeKey(UUID id, String name) { return "home:" + id + ":" + name.toLowerCase(Locale.ROOT); }
-    private static String pos(ServerPlayer p) { return p.level().dimension().location() + "|" + p.getX() + "|" + p.getY() + "|" + p.getZ() + "|" + p.getYRot() + "|" + p.getXRot(); }
+    private static String pos(ServerPlayer p) { return p.level().dimension().identifier() + "|" + p.getX() + "|" + p.getY() + "|" + p.getZ() + "|" + p.getYRot() + "|" + p.getXRot(); }
     private static void msg(ServerPlayer p, String s) { p.sendSystemMessage(Component.literal("§6[BSBEconomy] §f" + s)); }
 
     private static int setHome(MinecraftServer s, ServerPlayer p, String name) {
@@ -113,7 +104,7 @@ public final class UltimateManager {
     private static int teleport(MinecraftServer s, ServerPlayer p, String encoded, boolean paid) {
         try {
             String[] a = encoded.split("\\|");
-            ResourceLocation loc = ResourceLocation.parse(a[0]);
+            Identifier loc = Identifier.parse(a[0]);
             ServerLevel level = s.getLevel(ResourceKey.create(Registries.DIMENSION, loc));
             if (level == null) { msg(p, "Die gespeicherte Dimension ist nicht verfügbar."); return 0; }
             double x = Double.parseDouble(a[1]), y = Double.parseDouble(a[2]), z = Double.parseDouble(a[3]);
@@ -140,7 +131,7 @@ public final class UltimateManager {
             iterator.remove();
             try {
                 String[] a = pending.encoded().split("\\|");
-                ResourceLocation loc = ResourceLocation.parse(a[0]);
+                Identifier loc = Identifier.parse(a[0]);
                 ServerLevel level = server.getLevel(ResourceKey.create(Registries.DIMENSION, loc));
                 if (level == null) { msg(player, "Teleport-Ziel ist nicht verfügbar."); continue; }
                 double x = Double.parseDouble(a[1]), y = Double.parseDouble(a[2]), z = Double.parseDouble(a[3]);
