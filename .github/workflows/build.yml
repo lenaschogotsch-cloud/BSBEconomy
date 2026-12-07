@@ -1,3 +1,4 @@
+
 name: Build BSBEconomy
 
 on:
@@ -10,27 +11,29 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
-      - name: Checkout source
+      - name: Code herunterladen
         uses: actions/checkout@v4
 
-      - name: Set up Java 25
+      - name: Java 25 einrichten
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '25'
 
-      - name: Set up Gradle
+      - name: Gradle einrichten
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.6.0'
 
-      - name: Build mod
+      - name: Mod bauen
         run: gradle build --no-daemon
 
-      - name: Upload JAR
+      - name: JAR hochladen
         uses: actions/upload-artifact@v4
         with:
           name: BSBEconomy-Fabric-26.3
           path: build/libs/*.jar
           if-no-files-found: error
+
