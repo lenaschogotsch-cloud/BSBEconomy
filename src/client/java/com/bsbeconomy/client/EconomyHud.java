@@ -55,7 +55,7 @@ public final class EconomyHud {
     }
     public static void render(GuiGraphicsExtractor g) {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null || mc.options.hideGui) return;
+        if (mc.player == null) return;
         String money = Money.format(ClientEconomyState.balance);
         String level = "Lv. " + ClientEconomyState.level;
         int w=width(mc), px=x(mc), py=y(mc);

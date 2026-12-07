@@ -35,7 +35,7 @@ public class BSBEconomyClient implements ClientModInitializer {
             while (openMenuKey.consumeClick()) {
                 if (mc.player != null && mc.gui.getScreen() == null) mc.gui.setScreen(new EconomyScreen());
             }
-            if(mc.gui.getScreen() instanceof EconomyScreen screen) {
+            if (mc.gui.screen() instanceof EconomyScreen screen) {
                 for(int i=0;i<tabKeys.size();i++) while(tabKeys.get(i).consumeClick()) screen.selectTabIndex(i);
             } else {
                 for(KeyMapping key:tabKeys) while(key.consumeClick()) { /* consume outside the menu */ }
