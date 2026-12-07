@@ -103,7 +103,13 @@ public class EconomyScreen extends Screen {
         amountBox = new EditBox(this.font, 0, 0, 120, 16, Component.empty());
         amountBox.setBordered(false);
         amountBox.setMaxLength(12);
-        amountBox.setFilter(s -> s.matches("\\d*"));
+        String amountText = amountBox.getValue();
+
+if (!amountText.matches("\\d+")) {
+    return;
+}
+
+int amount = Integer.parseInt(amountText);
         amountBox.setValue(amountText);
         if (mode == Mode.AMOUNT && current == Tab.ECONOMY) {
             this.addWidget(amountBox);
