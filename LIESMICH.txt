@@ -1,0 +1,30 @@
+BSBEconomy - Etappe 5: Soziales, TPA, Owner-Rang, Admin-Tab
+=============================================================
+
+NEU (einfach in dein Projekt kopieren):
+  src/main/java/com/bsbeconomy/SocialData.java
+  src/main/java/com/bsbeconomy/SocialManager.java
+  src/client/java/com/bsbeconomy/client/TpaHud.java
+
+GEAENDERT (ersetzen die Dateien aus Etappe 4, du hast sonst nichts anderes darin geaendert):
+  src/main/java/com/bsbeconomy/Packets.java
+  src/main/java/com/bsbeconomy/EconomyManager.java
+  src/main/java/com/bsbeconomy/BSBEconomy.java
+  src/client/java/com/bsbeconomy/client/ClientEconomyState.java
+  src/client/java/com/bsbeconomy/client/BSBEconomyClient.java
+  src/client/java/com/bsbeconomy/client/EconomyScreen.java
+  src/main/resources/assets/bsbeconomy/lang/de_de.json
+  src/main/resources/assets/bsbeconomy/lang/en_us.json
+
+WAS DRIN IST
+  - Tab "Soziales": Freunde (mit Online-Punkt, TPA, Nachricht senden, entfernen),
+    Online (Freund hinzufuegen, ignorieren, TPA), Ignoriert (wieder entfernen), Post (erhaltene Nachrichten)
+  - TPA: /tpa <Spieler>, /tpaccept, /tpdeny oder Buttons im Menue.
+    Popup unten links, annehmen mit Y, ablehnen mit N (in den Tasteneinstellungen aenderbar), 60 Sekunden gueltig.
+  - Owner-Rang: nur ueber die UUID in BSBEconomy.OWNER_UUID. Wird im Account-Tab und im Admin-Tab angezeigt.
+  - Admin-Tab (nur Owner/Admins sichtbar): Geld +10k/+1k/-1k pro Spieler, Ankuendigung an alle,
+    Admin-Rang vergeben/entziehen (nur Owner).
+  - Alles wird auf dem Server geprueft, der Client wird nie geglaubt.
+
+HINWEIS: Ich konnte das nicht gegen Minecraft kompilieren (kein Minecraft/Fabric-Gradle hier).
+Die Syntax ist geprueft, die Minecraft-Aufrufe sind nach deinem bestehenden Code gebaut.
