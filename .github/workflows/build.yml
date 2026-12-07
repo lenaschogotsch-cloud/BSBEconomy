@@ -29,7 +29,7 @@ jobs:
 
     
       - name: Mod bauen
-        run: gradle build --no-daemon
+        run: gradle build --no-daemon --no-configuration-cache
 
       - name: JAR hochladen
         uses: actions/upload-artifact@v4
