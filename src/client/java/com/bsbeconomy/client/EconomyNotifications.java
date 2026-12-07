@@ -25,7 +25,7 @@ public final class EconomyNotifications {
     }
     public static synchronized void render(GuiGraphicsExtractor g) {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null || mc.options.hideGui) return;
+        if (mc.player == null) return;
         long now = System.currentTimeMillis();
         QUEUE.removeIf(n -> now - n.created() > LIFE_MS);
         int index = 0;
