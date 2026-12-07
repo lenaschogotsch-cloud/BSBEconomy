@@ -12,7 +12,6 @@ public final class ClientEconomyState {
     public static volatile List<Packets.PlayerEntry> players = List.of();
     public static volatile List<Packets.ShopEntry> shop = List.of();
     public static volatile List<Packets.MarketEntry> market = List.of();
-    public static volatile List<Packets.MarketEntry> market = List.of();
 
     public static volatile int level = 1;
     public static volatile long xp = 0L;
