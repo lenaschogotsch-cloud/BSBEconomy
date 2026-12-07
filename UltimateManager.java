@@ -35,13 +35,17 @@ public final class UltimateManager {
     private static final long WHEEL_MAX_REWARD = 750;
     private static final long LOTTO_TICKET_COST = 100;
     private static final long LOTTO_START_JACKPOT = 5_000;
+    private static int lottoTickCounter = 0;
 
     public static UltimateData data(MinecraftServer server) {
         return server.getDataStorage().computeIfAbsent(UltimateData.TYPE);
     }
 
     public static void init() {
-        ServerTickEvents.END_SERVER_TICK.register(server -> tickTeleports(server));
+        ServerTickEvents.END_SERVER_TICK.register(server -> {
+            tickTeleports(server);
+            if (++lottoTickCounter >= 1200) { lottoTickCounter = 0; tickWeeklyLotto(server); }
+        });
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {
             dispatcher.register(Commands.literal("home")
                     .then(Commands.literal("set").then(Commands.argument("name", StringArgumentType.word()).executes(c -> setHome(c.getSource().getServer(), c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "name")))))
@@ -69,9 +73,16 @@ public final class UltimateManager {
                     .then(Commands.literal("claim").executes(c -> claimSeason(c.getSource().getServer(), c.getSource().getPlayerOrException()))));
             dispatcher.register(Commands.literal("quest").then(Commands.literal("list").executes(c -> questList(c.getSource().getServer(), c.getSource().getPlayerOrException())))
                     .then(Commands.literal("claim").then(Commands.argument("period", StringArgumentType.word()).executes(c -> claimQuest(c.getSource().getServer(), c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "period"))))));
-            dispatcher.register(Commands.literal("wheel").then(Commands.literal("spin").executes(c -> spinWheel(c.getSource().getServer(), c.getSource().getPlayerOrException()))));
+            dispatcher.register(Commands.literal("wheel")
+                    .then(Commands.literal("spin").executes(c -> spinWheel(c.getSource().getServer(), c.getSource().getPlayerOrException())))
+                    .then(Commands.literal("history").executes(c -> wheelHistory(c.getSource().getServer(), c.getSource().getPlayerOrException()))));
             dispatcher.register(Commands.literal("lotto").then(Commands.literal("info").executes(c -> lottoInfo(c.getSource().getServer(), c.getSource().getPlayerOrException())))
-                    .then(Commands.literal("buy").executes(c -> buyTicket(c.getSource().getServer(), c.getSource().getPlayerOrException())))
+                    .then(Commands.literal("help").executes(c -> lottoHelp(c.getSource().getPlayerOrException())))
+                    .then(Commands.literal("history").executes(c -> lottoHistory(c.getSource().getServer(), c.getSource().getPlayerOrException())))
+                    .then(Commands.literal("winners").executes(c -> lottoWinners(c.getSource().getServer(), c.getSource().getPlayerOrException())))
+                    .then(Commands.literal("buy").executes(c -> buyTicket(c.getSource().getServer(), c.getSource().getPlayerOrException(), 0))
+                        .then(Commands.argument("number", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, 49))
+                            .executes(c -> buyTicket(c.getSource().getServer(), c.getSource().getPlayerOrException(), com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(c, "number")))))
                     .then(Commands.literal("draw").requires(s -> s.hasPermission(2)).executes(c -> drawLotto(c.getSource().getServer(), c.getSource().getPlayerOrException()))));
         });
     }
@@ -197,13 +208,77 @@ public final class UltimateManager {
     }
 
     private static int spinWheel(MinecraftServer s, ServerPlayer p) {
-        UltimateData d = data(s); long day = LocalDate.now().toEpochDay(); String key = "wheel:" + p.getUUID(); if (Long.toString(day).equals(d.get(key))) { msg(p, "Dein Gratis-Dreh ist bereits verbraucht. Komm morgen wieder!"); return 0; }
-        long[] rewards = {25, 50, 75, 100, 150, 250, 500, WHEEL_MAX_REWARD}; long prize = rewards[RANDOM.nextInt(rewards.length)]; d.put(key, Long.toString(day)); EconomyData eco = EconomyManager.data(s); eco.set(p.getUUID(), Math.addExact(eco.get(p.getUUID()), prize)); EconomyManager.sendBalance(s, p); ProgressManager.addXp(s, p, 10); msg(p, "🎡 Glücksrad: Du hast " + Money.format(prize) + " gewonnen!"); return 1;
+        UltimateData d = data(s);
+        long day = LocalDate.now().toEpochDay();
+        String key = "wheel:" + p.getUUID();
+        if (Long.toString(day).equals(d.get(key))) { msg(p, "Dein Gratis-Dreh ist bereits verbraucht. Komm morgen wieder!"); return 0; }
+        long[] rewards = {25, 50, 75, 100, 150, 250, 500, WHEEL_MAX_REWARD};
+        boolean jackpot = RANDOM.nextInt(250) == 0;
+        long prize = jackpot ? 10_000L : rewards[RANDOM.nextInt(rewards.length)];
+        d.put(key, Long.toString(day));
+        String historyKey = "wheel:history:" + p.getUUID();
+        String history = d.get(historyKey, "");
+        String entry = LocalDate.now() + "=" + prize;
+        String[] old = history.isEmpty() ? new String[0] : history.split("\\|");
+        List<String> next = new ArrayList<>(); next.add(entry);
+        for (int i = 0; i < Math.min(9, old.length); i++) next.add(old[i]);
+        d.put(historyKey, String.join("|", next));
+        EconomyData eco = EconomyManager.data(s);
+        eco.set(p.getUUID(), Math.addExact(eco.get(p.getUUID()), prize));
+        EconomyManager.sendBalance(s, p); ProgressManager.addXp(s, p, 10);
+        msg(p, jackpot ? "JACKPOT! Glücksrad: " + Money.format(prize) + " gewonnen!" : "Glücksrad: Du hast " + Money.format(prize) + " gewonnen!");
+        return 1;
     }
-    private static int lottoInfo(MinecraftServer s, ServerPlayer p) { UltimateData d = data(s); long jackpot = Long.parseLong(d.get("lotto:jackpot", Long.toString(LOTTO_START_JACKPOT))); msg(p, "Lotto-Jackpot: " + Money.format(jackpot) + " | Ticket: " + Money.format(LOTTO_TICKET_COST) + " | /lotto buy zum Mitspielen."); return 1; }
-    private static int buyTicket(MinecraftServer s, ServerPlayer p) {
-        UltimateData d = data(s); EconomyData eco = EconomyManager.data(s); long balance = eco.get(p.getUUID()); if (balance < LOTTO_TICKET_COST) { msg(p, "Ein Ticket kostet " + Money.format(LOTTO_TICKET_COST) + ". Nicht genug Guthaben."); return 0; }
-        eco.set(p.getUUID(), balance - LOTTO_TICKET_COST); long jackpot = Long.parseLong(d.get("lotto:jackpot", Long.toString(LOTTO_START_JACKPOT))); d.put("lotto:jackpot", Long.toString(Math.addExact(jackpot, LOTTO_TICKET_COST))); int number = RANDOM.nextInt(49) + 1; String key = "lotto:tickets:" + p.getUUID(); d.put(key, d.get(key, "") + number + ","); EconomyManager.sendBalance(s, p); msg(p, "Lotto-Ticket gekauft! Deine Glückszahl: " + number + ". Die Ziehung startet ein Admin mit /lotto draw."); return 1;
+    private static int lottoInfo(MinecraftServer s, ServerPlayer p) {
+        UltimateData d = data(s); long jackpot = Long.parseLong(d.get("lotto:jackpot", Long.toString(LOTTO_START_JACKPOT)));
+        msg(p, "Lotto-Jackpot: " + Money.format(jackpot) + " | Ticket: " + Money.format(LOTTO_TICKET_COST) + " | Ziehung: wöchentlich.");
+        msg(p, "Nutze /lotto buy für Zufallszahl oder /lotto buy <1-49> für deine Zahl.");
+        String last = d.get("lotto:last_draw", "Noch keine Ziehung"); msg(p, "Letzte Ziehung: " + last);
+        return 1;
+    }
+    private static int wheelHistory(MinecraftServer s, ServerPlayer p) {
+        String history = data(s).get("wheel:history:" + p.getUUID(), "");
+        msg(p, history.isEmpty() ? "Noch keine Drehungen gespeichert." : "Letzte Glücksrad-Drehungen: " + history.replace("|", " · "));
+        return 1;
+    }
+    private static int lottoHistory(MinecraftServer s, ServerPlayer p) {
+        String history = data(s).get("lotto:history", "");
+        msg(p, history.isEmpty() ? "Noch keine Ziehungen gespeichert." : "Ziehungsverlauf: " + history.replace("\n", " | "));
+        return 1;
+    }
+    private static int lottoWinners(MinecraftServer s, ServerPlayer p) {
+        msg(p, "Letzte Gewinner: " + data(s).get("lotto:last_winners", "Keine Gewinner bei der letzten Ziehung."));
+        return 1;
+    }
+    private static int lottoHelp(ServerPlayer p) {
+        msg(p, "/lotto info – Jackpot und letzte Ziehung anzeigen");
+        msg(p, "/lotto buy – Ticket mit Zufallszahl kaufen");
+        msg(p, "/lotto buy <1-49> – Ticket mit eigener Zahl kaufen");
+        msg(p, "Die Ziehung erfolgt automatisch wöchentlich; Admins können /lotto draw nutzen.");
+        return 1;
+    }
+    private static int buyTicket(MinecraftServer s, ServerPlayer p, int chosenNumber) {
+        UltimateData d = data(s); EconomyData eco = EconomyManager.data(s); long balance = eco.get(p.getUUID());
+        if (balance < LOTTO_TICKET_COST) { msg(p, "Ein Ticket kostet " + Money.format(LOTTO_TICKET_COST) + ". Nicht genug Guthaben."); return 0; }
+        int number = chosenNumber == 0 ? RANDOM.nextInt(49) + 1 : chosenNumber;
+        eco.set(p.getUUID(), balance - LOTTO_TICKET_COST);
+        long jackpot = Long.parseLong(d.get("lotto:jackpot", Long.toString(LOTTO_START_JACKPOT)));
+        d.put("lotto:jackpot", Long.toString(Math.addExact(jackpot, LOTTO_TICKET_COST)));
+        String key = "lotto:tickets:" + p.getUUID(); d.put(key, d.get(key, "") + number + ",");
+        EconomyManager.sendBalance(s, p); msg(p, "Lotto-Ticket gekauft! Deine Zahl: " + number + ". Viel Glück!");
+        return 1;
+    }
+    private static void tickWeeklyLotto(MinecraftServer s) {
+        LocalDate now = LocalDate.now();
+        String week = now.get(WeekFields.ISO.weekBasedYear()) + "-W" + now.get(WeekFields.ISO.weekOfWeekBasedYear());
+        UltimateData d = data(s); String last = d.get("lotto:last_week", "");
+        if (last.isEmpty()) { d.put("lotto:last_week", week); return; }
+        if (!last.equals(week)) {
+            boolean tickets = d.entries().keySet().stream().anyMatch(k -> k.startsWith("lotto:tickets:"));
+            d.put("lotto:last_week", week);
+            if (tickets) drawLotto(s, null);
+            else d.put("lotto:last_draw", now + " – keine Tickets");
+        }
     }
     private static int drawLotto(MinecraftServer s, ServerPlayer p) {
         UltimateData d = data(s); int winning = RANDOM.nextInt(49) + 1; List<UUID> winners = new ArrayList<>();
@@ -215,17 +290,31 @@ public final class UltimateManager {
             }
         }
         long jackpot = Long.parseLong(d.get("lotto:jackpot", Long.toString(LOTTO_START_JACKPOT)));
+        String outcome;
         if (!winners.isEmpty()) {
             long share = jackpot / winners.size(); EconomyData eco = EconomyManager.data(s);
             for (UUID winnerId : winners) {
                 eco.set(winnerId, Math.addExact(eco.get(winnerId), share));
                 ServerPlayer online = s.getPlayerList().getPlayer(winnerId);
-                if (online != null) { EconomyManager.sendBalance(s, online); msg(online, "🎉 Lotto-Gewinn! Zahl " + winning + " – du erhältst " + Money.format(share)); }
+                if (online != null) { EconomyManager.sendBalance(s, online); msg(online, "Lotto-Gewinn! Zahl " + winning + " – du erhältst " + Money.format(share)); }
             }
             d.put("lotto:jackpot", Long.toString(LOTTO_START_JACKPOT));
-            for (ServerPlayer online : s.getPlayerList().getPlayers()) msg(online, "Lotto-Ziehung: Zahl " + winning + " – " + winners.size() + " Gewinner!");
-        } else { for (ServerPlayer online : s.getPlayerList().getPlayers()) msg(online, "Lotto-Ziehung: Zahl " + winning + ". Kein Gewinner – der Jackpot wächst weiter!"); }
+            outcome = LocalDate.now() + " – Zahl " + winning + " – " + winners.size() + " Gewinner";
+        } else outcome = LocalDate.now() + " – Zahl " + winning + " – kein Gewinner";
+        d.put("lotto:last_draw", outcome);
+        if (!winners.isEmpty()) {
+            List<String> winnerNames = new ArrayList<>();
+            for (UUID winnerId : winners) {
+                ServerPlayer onlineWinner = s.getPlayerList().getPlayer(winnerId);
+                winnerNames.add(onlineWinner != null ? onlineWinner.getName().getString() : winnerId.toString());
+            }
+            d.put("lotto:last_winners", String.join(", ", winnerNames));
+        } else d.put("lotto:last_winners", "Keine Gewinner");
+        String oldHistory = d.get("lotto:history", "");
+        d.put("lotto:history", outcome + (oldHistory.isEmpty() ? "" : "\n" + oldHistory));
+        for (ServerPlayer online : s.getPlayerList().getPlayers()) msg(online, "Lotto-Ziehung: " + outcome + (winners.isEmpty() ? ". Jackpot wächst weiter!" : ". Jackpot wurde verteilt!"));
         for (String key : new ArrayList<>(d.entries().keySet())) if (key.startsWith("lotto:tickets:")) d.remove(key);
         return 1;
     }
+
 }

@@ -83,6 +83,7 @@
   "bsbeconomy.tpa.deny": "Ablehnen",
   "bsbeconomy.tab.market": "Marktplatz",
   "bsbeconomy.tab.stock": "Kursmarkt",
+  "bsbeconomy.tab.games": "Glücksrad & Lotto",
   "key.bsbeconomy.tab_1": "Menü-Reiter 1",
   "key.bsbeconomy.tab_2": "Menü-Reiter 2",
   "key.bsbeconomy.tab_3": "Menü-Reiter 3",
@@ -91,5 +92,6 @@
   "key.bsbeconomy.tab_6": "Menü-Reiter 6",
   "key.bsbeconomy.tab_7": "Menü-Reiter 7",
   "key.bsbeconomy.tab_8": "Menü-Reiter 8",
-  "key.bsbeconomy.tab_9": "Menü-Reiter 9"
+  "key.bsbeconomy.tab_9": "Menü-Reiter 9",
+  "key.bsbeconomy.tab_10": "Menü-Reiter 10"
 }

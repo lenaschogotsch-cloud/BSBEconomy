@@ -26,7 +26,8 @@ public class EconomyScreen extends Screen {
         REWARDS("rewards", false),
         SOCIAL("social", false),
         SETTINGS("settings", false),
-        ADMIN("admin", true);
+        ADMIN("admin", true),
+        GAMES("games", false);
 
         final String key;
         final boolean adminOnly;
@@ -52,7 +53,7 @@ public class EconomyScreen extends Screen {
     };
     private static final List<String> CATEGORIES = List.of("all", "blocks", "ores", "food", "farm", "mobs");
 
-    private static final int W = 430, H = 246, SIDEBAR_W = 100, TAB_H = 20, TAB_GAP = 2;
+    private static final int W = 470, H = 286, SIDEBAR_W = 112, TAB_H = 20, TAB_GAP = 2;
     private static final int PAY_ROWS = 4, SHOP_ROWS = 5;
     private static final long OPEN_MS = 220;
 
@@ -82,6 +83,10 @@ public class EconomyScreen extends Screen {
     private Packets.PlayerEntry dmTarget;
     private EditBox msgBox;
     private String msgText = "";
+    private EditBox marketPriceBox;
+    private String marketPriceText = "100";
+    private EditBox lottoNumberBox;
+    private String lottoNumberText = "7";
 
     private long openedAt;
     private int left, top;
@@ -121,6 +126,16 @@ public class EconomyScreen extends Screen {
             this.addWidget(msgBox);
             this.setFocused(msgBox);
         }
+        marketPriceBox = new EditBox(this.font, 0, 0, 100, 16, Component.empty());
+        marketPriceBox.setBordered(false);
+        marketPriceBox.setMaxLength(12);
+        marketPriceBox.setValue(marketPriceText);
+        if (current == Tab.MARKET) this.addWidget(marketPriceBox);
+        lottoNumberBox = new EditBox(this.font, 0, 0, 38, 16, Component.empty());
+        lottoNumberBox.setBordered(false);
+        lottoNumberBox.setMaxLength(2);
+        lottoNumberBox.setValue(lottoNumberText);
+        if (current == Tab.GAMES) this.addWidget(lottoNumberBox);
 
         requestSync();
     }
@@ -162,8 +177,12 @@ public class EconomyScreen extends Screen {
     private void selectTab(Tab t) {
         leaveAmountInput();
         leaveCompose();
+        if (marketPriceBox != null) this.removeWidget(marketPriceBox);
+        if (lottoNumberBox != null) this.removeWidget(lottoNumberBox);
         socPage = 0;
         current = t;
+        if (current == Tab.MARKET && marketPriceBox != null) this.addWidget(marketPriceBox);
+        if (current == Tab.GAMES && lottoNumberBox != null) this.addWidget(lottoNumberBox);
         mode = Mode.LIST;
         page = 0;
         shopPage = 0;
@@ -304,6 +323,7 @@ public class EconomyScreen extends Screen {
             case SOCIAL -> renderSocial(g, mouseX, mouseY, delta, cx, cy + 26, cw, p);
             case SETTINGS -> renderSettings(g, cx, cy + 26, cw, p);
             case ADMIN -> renderAdmin(g, mouseX, mouseY, delta, cx, cy + 26, cw, p);
+            case GAMES -> renderGames(g, mouseX, mouseY, cx, cy + 26, cw, p);
             default -> renderPlaceholder(g, cx, cy + 26, cw, p);
         }
     }
@@ -375,15 +395,25 @@ public class EconomyScreen extends Screen {
     private void renderMarket(GuiGraphicsExtractor g, int mx, int my, int x, int y, int w, float p) {
         Theme.round(g,x,y,x+w,y+48,Theme.alpha(Theme.CARD,p));
         text(g,"Spieler-Marktplatz",x+12,y+8,Theme.TEXT,p);
-        text(g,"Kaufe Angebote anderer Spieler oder verkaufe deinen Stack.",x+12,y+24,Theme.MUTED,p);
+        text(g,"Jedes Angebot erhält eine eigene ID – gleiche Items sind mehrfach erlaubt.",x+12,y+24,Theme.MUTED,p);
         button(g,mx,my,x+8,y+56,w-16,22,"Angebote aktualisieren",true,p,()->runCommand("market list"));
-        Theme.round(g,x,y+84,x+w,y+142,Theme.alpha(Theme.CARD,p));
-        text(g,"Eigene Angebote",x+12,y+94,Theme.TEXT,p);
-        text(g,"/market sell <preis>  – Haupthand anbieten",x+12,y+111,Theme.MUTED,p);
-        text(g,"/market cancel <id>  – Angebot zurücknehmen",x+12,y+126,Theme.MUTED,p);
-        Theme.round(g,x,y+150,x+w,y+192,Theme.alpha(Theme.CARD,p));
-        text(g,"Kaufen",x+12,y+159,Theme.TEXT,p);
-        text(g,"/market buy <id>  – Angebot kaufen",x+12,y+176,Theme.MUTED,p);
+        Theme.round(g,x,y+84,x+w,y+154,Theme.alpha(Theme.CARD,p));
+        text(g,"Eigenes Item einstellen",x+12,y+92,Theme.TEXT,p);
+        text(g,"Halte das gewünschte Item in der Haupthand und gib den Preis ein:",x+12,y+108,Theme.MUTED,p);
+        if (marketPriceBox != null) {
+            marketPriceText = marketPriceBox.getValue();
+            Theme.round(g,x+10,y+126,x+w-112,y+146,Theme.alpha(Theme.HOVER,p));
+            marketPriceBox.setX(x+18); marketPriceBox.setY(y+128); marketPriceBox.setWidth(w-140);
+            marketPriceBox.extractRenderState(g,mx,my,0);
+            button(g,mx,my,x+w-98,y+125,88,22,"EINSTELLEN",true,p,()->{
+                String value = marketPriceBox.getValue().trim();
+                try { long price = Long.parseLong(value); if (price > 0) runCommand("market sell " + price); }
+                catch (NumberFormatException ignored) { }
+            });
+        }
+        Theme.round(g,x,y+162,x+w,y+204,Theme.alpha(Theme.CARD,p));
+        text(g,"Angebote kaufen / entfernen",x+12,y+170,Theme.TEXT,p);
+        text(g,"/market buy <id>  ·  /market cancel <id>",x+12,y+187,Theme.MUTED,p);
     }
 
     private void renderStock(GuiGraphicsExtractor g, int mx, int my, int x, int y, int w, float p) {
@@ -400,6 +430,53 @@ public class EconomyScreen extends Screen {
             button(g,mx,my,x+w-48,yy+5,40,21,"−1",false,p,()->runCommand("stock sell "+symbol+" 1"));
             yy+=38;
         }
+    }
+
+
+    // ------------------------------------------------------------------ Glücksrad und Lotto
+
+    private void renderGames(GuiGraphicsExtractor g, int mx, int my, int x, int y, int w, float p) {
+        int cardH = 86;
+        Theme.round(g, x, y, x + w, y + cardH, Theme.alpha(Theme.CARD, p));
+        // Leicht animierter Akzentstrich, der die Seite lebendiger macht.
+        Theme.round(g, x + 10, y + 10, x + 14, y + 76, Theme.alpha(0xFF8B6CFF, p));
+        int wheelX = x + w - 68, wheelY = y + 8;
+        Theme.round(g, wheelX, wheelY, wheelX + 52, wheelY + 52, Theme.alpha(0xFF30364A, p));
+        double angle = System.currentTimeMillis() / 260.0;
+        for (int i = 0; i < 8; i++) {
+            double a = angle + i * Math.PI / 4.0;
+            int sx = wheelX + 26 + (int)(Math.cos(a) * 17);
+            int sy = wheelY + 26 + (int)(Math.sin(a) * 17);
+            int color = i % 2 == 0 ? 0xFF9C7BFF : 0xFF4BC9E8;
+            Theme.round(g, sx - 4, sy - 4, sx + 4, sy + 4, Theme.alpha(color, p));
+        }
+        Theme.round(g, wheelX + 21, wheelY + 21, wheelX + 31, wheelY + 31, Theme.alpha(0xFFF5F6FA, p));
+        text(g, "GLÜCKSRAD", x + 24, y + 12, Theme.TEXT, p);
+        text(g, "Täglicher Gratis-Dreh · seltene Jackpot-Chance", x + 24, y + 30, Theme.MUTED, p);
+        text(g, "Gewinne Geld und XP – der Server bestimmt den echten Gewinn.", x + 24, y + 46, Theme.MUTED, p);
+        button(g, mx, my, x + w - 112, y + 56, 100, 22, "JETZT DREHEN", true, p, () -> runCommand("wheel spin"));
+
+        int ly = y + 96;
+        Theme.round(g, x, ly, x + w, ly + 112, Theme.alpha(Theme.CARD, p));
+        Theme.round(g, x + 10, ly + 10, x + 14, ly + 102, Theme.alpha(0xFF45C9E8, p));
+        text(g, "BSB LOTTO", x + 24, ly + 12, Theme.TEXT, p);
+        if (isAdmin()) button(g, mx, my, x + w - 92, ly + 8, 80, 18, "ZIEHUNG", false, p, () -> runCommand("lotto draw"));
+        text(g, "Jackpot wächst mit jedem Ticket · Ziehung wöchentlich", x + 24, ly + 30, Theme.MUTED, p);
+        text(g, "Ticket: 100 Coins · Zahlenbereich: 1–49", x + 24, ly + 46, Theme.MUTED, p);
+        button(g, mx, my, x + 24, ly + 70, 92, 22, "JACKPOT", false, p, () -> runCommand("lotto info"));
+        button(g, mx, my, x + 122, ly + 70, 92, 22, "ZUFALLSZAHL", true, p, () -> runCommand("lotto buy"));
+        if (lottoNumberBox != null) {
+            lottoNumberText = lottoNumberBox.getValue();
+            Theme.round(g, x + 220, ly + 71, x + 260, ly + 92, Theme.alpha(Theme.HOVER, p));
+            lottoNumberBox.setX(x + 225); lottoNumberBox.setY(ly + 73); lottoNumberBox.setWidth(30);
+            lottoNumberBox.extractRenderState(g, mx, my, 0);
+            button(g, mx, my, x + 264, ly + 70, 62, 22, "KAUFEN", false, p, () -> {
+                try { int chosen = Integer.parseInt(lottoNumberBox.getValue().trim()); if (chosen >= 1 && chosen <= 49) runCommand("lotto buy " + chosen); }
+                catch (NumberFormatException ignored) { }
+            });
+        }
+        text(g, "Eigene Zahl: /lotto buy <1-49>  ·  Verlauf: /lotto history  ·  Gewinner: /lotto winners", x + 24, ly + 96, Theme.MUTED, p);
+        button(g, mx, my, x + w - 92, ly + 8, 80, 18, "DREH-LOG", false, p, () -> runCommand("wheel history"));
     }
 
     // ------------------------------------------------------------------ Economy (Pay)
@@ -862,7 +939,10 @@ public class EconomyScreen extends Screen {
         boolean owner = ClientEconomyState.rank >= 2;
         g.text(this.font, tr(owner ? "rank.owner" : "rank.admin"), x, y + 4,
                 Theme.alpha(owner ? GOLD : Theme.ORANGE, p), true);
-        button(g, mx, my, x + w - 110, y, 110, 16, tr("admin.announce"), true, p, () -> startCompose(2, null));
+        button(g, mx, my, x + w - 86, y, 82, 16, tr("admin.announce"), true, p, () -> startCompose(2, null));
+        button(g, mx, my, x + w - 158, y, 68, 16, "Backup", false, p, () -> runCommand("bsbsecurity backup"));
+        button(g, mx, my, x + w - 230, y, 68, 16, "Wartung +", false, p, () -> runCommand("bsbsecurity maintenance on"));
+        button(g, mx, my, x + w - 302, y, 68, 16, "Wartung −", false, p, () -> runCommand("bsbsecurity maintenance off"));
 
         List<Packets.PlayerEntry> list = new ArrayList<>();
         if (this.minecraft.player != null) {

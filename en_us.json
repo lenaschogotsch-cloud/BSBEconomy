@@ -83,6 +83,7 @@
   "bsbeconomy.tpa.deny": "Deny",
   "bsbeconomy.tab.market": "Marketplace",
   "bsbeconomy.tab.stock": "Stock Market",
+  "bsbeconomy.tab.games": "Wheel & Lottery",
   "key.bsbeconomy.tab_1": "Menu tab 1",
   "key.bsbeconomy.tab_2": "Menu tab 2",
   "key.bsbeconomy.tab_3": "Menu tab 3",
@@ -91,5 +92,6 @@
   "key.bsbeconomy.tab_6": "Menu tab 6",
   "key.bsbeconomy.tab_7": "Menu tab 7",
   "key.bsbeconomy.tab_8": "Menu tab 8",
-  "key.bsbeconomy.tab_9": "Menu tab 9"
+  "key.bsbeconomy.tab_9": "Menu tab 9",
+  "key.bsbeconomy.tab_10": "Menu tab 10"
 }

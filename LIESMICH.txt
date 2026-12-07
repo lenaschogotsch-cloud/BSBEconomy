@@ -1,55 +1,58 @@
-# BSBEconomy Ultimate – Phase 3
+# BSBEconomy Ultimate – V4 Development Build
 
-Mod-ID und sichtbarer Name bleiben **bsbeconomy / BSBEconomy**.
+Fabric-Mod mit eigener Economy-Oberfläche für Minecraft 26.3 / Java 25.
 
-## In dieser Phase ergänzt
+## Neu in V4 (Entwicklungsstand)
 
-### Grafische Menüseiten
-- Neue Seiten **Marktplatz** und **Kursmarkt** im Economy-Menü.
-- Marktplatzseite verlinkt die serverseitigen Angebotsbefehle.
-- Kursmarktseite zeigt GOLD / IRON / DIAMOND und bietet Schnellaktionen zum Kaufen/Verkaufen einer Einheit.
-- Die Seiten verwenden das vorhandene BSBEconomy-Theme.
+### Oberfläche und Benachrichtigungen
+- Menüfläche vergrößert und um den Reiter **Glücksrad & Lotto** ergänzt.
+- Neue animierte Glücksrad-Grafik im Menü. Der tatsächliche Gewinn wird weiterhin ausschließlich serverseitig ausgelost.
+- Eigene Benachrichtigungskarten unten links statt der bisherigen System-Toasts.
+- Selbst-Benachrichtigungen verwenden `!`; Direktnachrichten zeigen den Absendernamen und ein farbiges Initialen-Symbol.
+- Das Initialen-Symbol ist ein Platzhalter; gerenderte Minecraft-Spielerköpfe sind noch nicht integriert.
 
-### Physische Kistenshops
-- `/playershop create <pos> <preis>` (pos als x y z, z. B. `10 64 -20`) – erstellt einen Shop auf einem Container mit einem Artikel, der bereits in der Kiste liegt.
-- Rechtsklick auf den Shop-Container kauft einen vollständigen Stack des eingestellten Artikels.
-- Der Preis wird serverseitig geprüft; der Verkäufer erhält das Geld auch offline.
-- `/playershop remove <pos>` (pos als x y z) – Besitzer oder Admin kann den Shop entfernen.
-- Schilder-Shops sind in dieser Phase noch nicht enthalten.
+### Glücksrad
+- Ein kostenloser Dreh pro Kalendertag.
+- Geld- und XP-Belohnungen.
+- Seltenes Jackpot-Ereignis (1 zu 250) mit 10.000 Coins.
+- Die letzten zehn Dreh-Ergebnisse werden pro Spieler in SavedData gespeichert.
+- `/wheel spin` und `/wheel history`.
 
-### Admin-Sicherheit
-- `/bsbsecurity role set <spieler> <player|mod|admin>` – OP kann Rollen vergeben.
-- `/bsbsecurity role show <spieler>` – Rolle anzeigen.
-- `/bsbsecurity warn <spieler> <grund>` – Mod/Admin kann Verwarnungen protokollieren.
-- `/bsbsecurity kick <spieler> <grund>` – Mod/Admin kann Spieler kicken.
-- `/bsbsecurity balance <spieler> <betrag>` – Admin kann Kontostände ändern; Änderung wird protokolliert.
-- `/bsbsecurity maintenance on|off|status` – Wartungsmodus; Admins bleiben zugelassen.
-- `/bsbsecurity backup` – erstellt ein ZIP-Backup der BSBEconomy-SavedData-Dateien unter `world/backups/bsbeconomy/`.
+### Lotto
+- `/lotto buy` kauft ein Ticket mit Zufallszahl.
+- `/lotto buy <1-49>` kauft ein Ticket mit selbst gewählter Zahl.
+- `/lotto info`, `/lotto help`, `/lotto history` und `/lotto winners`.
+- Jackpot wächst durch Ticketkäufe; Treffer teilen den Jackpot.
+- Automatische wöchentliche Ziehung, sofern Tickets vorhanden sind. Der Server muss dafür laufen.
+- Admin-Befehl `/lotto draw` bleibt verfügbar.
 
-### Events
-- `/bsevent boss spawn <belohnung>` – spawnt einen Warden-Eventboss; beim Tod durch einen Spieler erhält der Killer die Belohnung.
-- `/bsevent treasure start <hinweis>` – setzt den Schatz am Standort des ausführenden Admins; die erste Person in unmittelbarer Nähe erhält den Preis.
-- `/bsevent tournament start <minuten> <preisgeld>` – startet einen Timer. Nach Ablauf wird das Preisgeld automatisch anhand der Top-3-Wertung verteilt (60/30/10 Prozent).
-- Für Turnierpunkte weiterhin `/bsevent tournament score <spieler> <punkte>` (Admin) und `/bsevent tournament top` verwenden.
+### Marktplatz und Admin-Menü
+- GUI-Feld für den Preis beim Einstellen des Items in der Haupthand.
+- Jedes Angebot erhält eine eigene ID; gleiche Itemtypen können mehrfach angeboten werden.
+- Admin-Menü erhält Schnellaktionen für Backup und Wartungsmodus an/aus.
+- Bestehende Admin-Rollen, Moderationsbefehle, Backups, Events, Kistenshops und Kursmarkt bleiben im Projekt.
 
-## Noch offen – nicht als fertig ansehen
+## Bereits vorhandene Projektfunktionen
+- Konten, Zahlungen, Shop, tägliche Belohnungen, XP und Erfolge
+- Freunde, Direktnachrichten, TPA und Ignore-Liste
+- Marktplatz, virtueller Kursmarkt und physische Kistenshops
+- Verschiebbares HUD und Menü-Tastenkürzel 1–9 (neuer Reiter zusätzlich über Taste 0)
+- Admin-Rollen, Wartungsmodus, Backups und Event-Kommandos
 
-- Drag-and-drop-HUD-Editor mit Speicherung der Position
-- Vollständige Controller-Navigation und separate Touch-Oberflächen
-- Grafische Angebotslisten mit Live-Synchronisierung, Kaufdialogen und Verkaufsformular
-- Schilder-Shops zusätzlich zu Kistenshops
-- Automatisierte Boss-Teilnehmerliste/Schadenserfassung und Event-Bossbar
-- Schatzkisten-Block mit zufälligen Weltpositionen und mehreren Hinweisen
-- Turnier-Anmeldung mit verifizierter Spielwertung; aktuell wird die bestehende gespeicherte Punktewertung verwendet
-- Vollständiges Rollback aller Wirtschaftsvorgänge und feinere Moderations-Audit-Ansicht
+## Wichtige Grenzen dieses Entwicklungsstands
+- Noch kein erfolgreicher Gradle-Build in dieser Umgebung: installiert ist Java 21, benötigt wird Java 25; Gradle ist hier nicht vorhanden.
+- Die neue Benachrichtigung verwendet aktuell Initialen statt echter Spielerköpfe.
+- Die Lotto-Auswahl eigener Zahlen funktioniert über den Befehl; ein grafischer Zahlen-Picker ist noch nicht eingebaut.
+- Die Glücksrad-Animation ist eine Menüanimation; die Ziehung wird serverseitig ausgeführt, aber eine vollständige Gewinnrad-Sequenz mit synchronisiertem Ergebnis fehlt noch.
+- Der Marktplatz zeigt bestehende Angebote derzeit weiterhin über `/market list` im Chat; ein vollständiges grafisches Live-Angebotsraster mit Kaufdialog ist noch offen.
+- Die automatische Wochenziehung läuft nur, solange der Server aktiv ist.
+- Minecraft 26.3 ist das konfigurierte Ziel. Vor Veröffentlichung muss der Build in GitHub Actions erfolgreich sein und auf einem Testserver geprüft werden.
 
 ## Build
+GitHub Actions nutzt Java 25 und Gradle 9.8.0. Push auf GitHub oder manueller Workflow-Start erzeugt die JAR als Artifact.
 
-Projektziel: Minecraft 26.3, Java 25. GitHub Actions richtet Java 25 ein und baut mit Gradle.
-Ein erfolgreicher Build wurde in dieser Umgebung nicht ausgeführt: hier steht nur Java 21 und kein Gradle-Programm zur Verfügung. Bitte GitHub Actions ausführen und den Build-Log prüfen, bevor die JAR auf einem produktiven Server installiert wird.
+```bash
+gradle build --no-daemon --no-configuration-cache
+```
 
-### Bedienung
-- Im Hauptmenü wechseln die Tasten `1` bis `9` zwischen den Menüseiten.
-- Die Geld-/Levelanzeige kann bei geöffnetem Menü mit linker Maustaste angefasst und verschoben werden. Die Position wird in `config/bsbeconomy-hud.properties` gespeichert.
-- Die vorhandenen Maus-Buttons können auch per Touch-Tap ausgelöst werden, sofern Minecraft die Touch-Eingabe als GUI-Klick bereitstellt.
-- Eine vollständige Gamepad-Fokusnavigation und ein eigenes Touch-Layout sind noch nicht enthalten.
+Vor Aternos-/CurseForge-Veröffentlichung: Build-Log prüfen, Client und Dedicated Server testen, SavedData-Backup erstellen.
