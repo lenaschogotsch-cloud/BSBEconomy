@@ -13,11 +13,11 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v5
 
-      # 2. Java einrichten (für Minecraft 1.20.5+ wird Java 21 benötigt)
-      - name: Set up JDK 21
+      # 2. Java 25 einrichten (wird von Fabric Loom 1.19+ benötigt)
+      - name: Set up JDK 25
         uses: actions/setup-java@v5
         with:
-          java-version: '21'
+          java-version: '25'
           distribution: 'temurin'
 
       # 3. Projekt mit vorinstalliertem Gradle kompilieren
