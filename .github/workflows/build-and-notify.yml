@@ -36,7 +36,7 @@ jobs:
           echo "jar_path=$JAR_FILE" >> $GITHUB_OUTPUT
           echo "zip_name=$ZIP_NAME" >> $GITHUB_OUTPUT
 
-      # 5. Automatischer Upload auf CurseForge
+      # 5. Automatischer Release-Upload auf CurseForge mit Fabric API
       - name: Auf CurseForge veröffentlichen
         if: success()
         uses: Kir-Antipov/mc-publish@v3.3
@@ -46,6 +46,8 @@ jobs:
           files: ${{ steps.zip_step.outputs.jar_path }}
           version-type: release
           loaders: fabric
+          dependencies: |
+            fabric-api
           changelog-file: CHANGELOG-V5.md
 
       # 6a. Bei Erfolg: ZIP + Info in den Discord-Kanal senden
