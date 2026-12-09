@@ -5,7 +5,10 @@ import com.bsbeconomy.Money;
 import com.bsbeconomy.Packets;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
@@ -16,20 +19,20 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.core.registries.BuiltInRegistries;
 
-/** Hauptmenue: Account, Economy (Pay), Shop (Kaufen/Verkaufen), Belohnungen, Einstellungen, Admin. */
+/** Hauptmenue (Vollbild): Account, Economy, Shop (inkl. Spielerangebote), Kurse, Homes, Belohnungen, Soziales, Spiele, Einstellungen, Admin. */
 public class EconomyScreen extends Screen {
 
     private enum Tab {
         ACCOUNT("account", false),
         ECONOMY("economy", false),
         SHOP("shop", false),
-        MARKET("market", false),
         STOCK("stock", false),
+        HOMES("homes", false),
         REWARDS("rewards", false),
         SOCIAL("social", false),
+        GAMES("games", false),
         SETTINGS("settings", false),
-        ADMIN("admin", true),
-        GAMES("games", false);
+        ADMIN("admin", true);
 
         final String key;
         final boolean adminOnly;
@@ -48,21 +51,35 @@ public class EconomyScreen extends Screen {
 
     private enum Sub { FRIENDS, ONLINE, IGNORED, INBOX }
 
+    private enum ShopMode { BUY, SELL, OFFER, BOARD }
+
     private record Btn(int x, int y, int w, int h, Runnable action) {}
 
     private static final String[] ACHIEVEMENT_IDS = {
             "first_sale", "trader", "rich", "generous", "streak3", "streak7", "level5", "level10"
     };
     private static final List<String> CATEGORIES = List.of("all", "blocks", "ores", "food", "farm", "mobs");
+    private static final Map<String, String> NAME_LOWER = new HashMap<>();
 
-    private int W = 470, H = 286;
-    private static final int SIDEBAR_W = 132, TAB_H = 20, TAB_GAP = 2;
-    private static final int PAY_ROWS = 4, SHOP_ROWS = 5;
-    private static final long OPEN_MS = 220;
+    private static final int TAB_GAP = 2;
+    private int SIDEBAR_W = 128;
+    private boolean compact;
+    private static final int GOLD = 0xFFFFC857;
+    private static final long OPEN_MS = 260;
+    private static final int MAX_HOMES = 8;
+
+    private static Tab lastTab = Tab.ACCOUNT;
 
     private final List<Btn> buttons = new ArrayList<>();
 
-    private Tab current = Tab.ACCOUNT;
+    private Tab current = lastTab;
+
+    // Layout (Vollbild)
+    private int W, H;
+    private int left, top;
+    private int payRows = 4, shopRows = 5, socRows = 4, homeRows = 4, boardRows = 4;
+    private float selY = -1f;
+    private long tabChangedAt = System.currentTimeMillis();
 
     // Economy / Pay
     private Mode mode = Mode.LIST;
@@ -73,32 +90,37 @@ public class EconomyScreen extends Screen {
     private EditBox amountBox;
 
     // Shop
-    private boolean sellMode = false;
+    private ShopMode shopMode = ShopMode.BUY;
     private String category = "all";
     private int shopPage = 0;
+    private EditBox searchBox;
+    private EditBox marketPriceBox;
+    private EditBox marketAmountBox;
+    private String marketPriceText = "100";
+    private String marketAmountText = "1";
+    private String selectedMarketItem = "";
+    private int boardPage = 0;
+    private int offerGridX, offerGridY;
+    private List<Packets.ShopEntry> shopCache = List.of();
+    private String shopCacheKey = "";
 
     // Soziales / Admin
-    private static final int SOC_ROWS = 4;
-    private static final int GOLD = 0xFFFFC857;
     private Sub sub = Sub.FRIENDS;
     private int socPage = 0;
     private int composeKind = 0; // 0 = aus, 1 = Direktnachricht, 2 = Ankuendigung
     private Packets.PlayerEntry dmTarget;
     private EditBox msgBox;
     private String msgText = "";
-    private EditBox marketPriceBox;
-    private String marketPriceText = "100";
-    private EditBox marketAmountBox;
-    private String marketAmountText = "1";
-    private String selectedMarketItem = "";
-    private int marketPage = 0;
+
+    // Homes
+    private int homePage = 0;
+
+    // Spiele
+    private int gameSub = 0;
     private EditBox lottoNumberBox;
     private String lottoNumberText = "7";
 
     private long openedAt;
-    private int left, top;
-    private boolean draggingHud;
-    private int hudDragOffsetX, hudDragOffsetY;
 
     public EconomyScreen() {
         super(Component.translatable("bsbeconomy.title"));
@@ -115,8 +137,7 @@ public class EconomyScreen extends Screen {
     @Override
     protected void init() {
         openedAt = System.currentTimeMillis();
-        W = Math.max(560, this.width - 24);
-        H = Math.max(360, this.height - 24);
+        ClientSettings.load(this.minecraft);
 
         amountBox = new EditBox(this.font, 0, 0, 120, 16, Component.empty());
         amountBox.setBordered(false);
@@ -135,22 +156,40 @@ public class EconomyScreen extends Screen {
             this.addWidget(msgBox);
             this.setFocused(msgBox);
         }
+
+        searchBox = new EditBox(this.font, 0, 0, 120, 16, Component.empty());
+        searchBox.setBordered(false);
+        searchBox.setMaxLength(32);
         marketPriceBox = new EditBox(this.font, 0, 0, 100, 16, Component.empty());
         marketPriceBox.setBordered(false);
         marketPriceBox.setMaxLength(12);
         marketPriceBox.setValue(marketPriceText);
-        if (current == Tab.MARKET) this.addWidget(marketPriceBox);
         marketAmountBox = new EditBox(this.font, 0, 0, 48, 16, Component.empty());
-        marketAmountBox.setBordered(false); marketAmountBox.setMaxLength(2); marketAmountBox.setValue(marketAmountText);
-        if (current == Tab.MARKET) this.addWidget(marketAmountBox);
+        marketAmountBox.setBordered(false);
+        marketAmountBox.setMaxLength(2);
+        marketAmountBox.setValue(marketAmountText);
         lottoNumberBox = new EditBox(this.font, 0, 0, 38, 16, Component.empty());
         lottoNumberBox.setBordered(false);
         lottoNumberBox.setMaxLength(2);
         lottoNumberBox.setValue(lottoNumberText);
-        if (current == Tab.GAMES) this.addWidget(lottoNumberBox);
+        syncWidgets();
 
         requestSync();
         ClientPlayNetworking.send(new Packets.MarketRequest());
+    }
+
+    /** Haengt nur die Eingabefelder ein, die im aktuellen Bereich sichtbar sind (versteckte Felder fangen keine Klicks ab). */
+    private void syncWidgets() {
+        this.removeWidget(searchBox);
+        this.removeWidget(marketPriceBox);
+        this.removeWidget(marketAmountBox);
+        this.removeWidget(lottoNumberBox);
+        if (current == Tab.SHOP && (shopMode == ShopMode.BUY || shopMode == ShopMode.SELL)) this.addWidget(searchBox);
+        if (current == Tab.SHOP && shopMode == ShopMode.OFFER) {
+            this.addWidget(marketPriceBox);
+            this.addWidget(marketAmountBox);
+        }
+        if (current == Tab.GAMES && gameSub == 1) this.addWidget(lottoNumberBox);
     }
 
     @Override
@@ -172,9 +211,40 @@ public class EconomyScreen extends Screen {
         return 1f - (1f - t) * (1f - t); // ease-out
     }
 
+    /** Sekunden seit dem letzten Tab-Wechsel (fuer Einblend-Animationen). */
+    private float tabT() {
+        return (System.currentTimeMillis() - tabChangedAt) / 1000f;
+    }
+
+    private float easeOut(float t) {
+        t = Math.max(0f, Math.min(1f, t));
+        return 1f - (1f - t) * (1f - t) * (1f - t);
+    }
+
+    /** Zeilen blenden nacheinander ein. */
+    private float rowP(int index, float p) {
+        float t = (tabT() * 1000f - index * 45f) / 220f;
+        return p * easeOut(t);
+    }
+
+    private List<Tab> visibleTabs() {
+        List<Tab> list = new ArrayList<>();
+        for (Tab t : Tab.values()) {
+            if (t.adminOnly && !isAdmin()) continue;
+            list.add(t);
+        }
+        return list;
+    }
+
+    private int tabH() {
+        int n = Math.max(1, visibleTabs().size());
+        int start = compact ? 32 : 40;
+        int reserve = compact ? 8 : 30;
+        return Math.max(compact ? 13 : 15, Math.min(22, (H - start - reserve) / n - TAB_GAP));
+    }
     private int tabX() { return left + 8; }
     private int tabW() { return SIDEBAR_W - 16; }
-    private int tabY(int i) { return top + 44 + i * (TAB_H + TAB_GAP); }
+    private int tabY(int i) { return top + (compact ? 32 : 40) + i * (tabH() + TAB_GAP); }
 
     private static boolean inside(double mx, double my, int x, int y, int w, int h) {
         return mx >= x && mx < x + w && my >= y && my < y + h;
@@ -183,26 +253,33 @@ public class EconomyScreen extends Screen {
     // ------------------------------------------------------------------ Zustandswechsel
 
     public void selectTabIndex(int index) {
-        Tab[] tabs=Tab.values();
-        if(index>=0 && index<tabs.length && !(tabs[index].adminOnly && !isAdmin())) selectTab(tabs[index]);
+        List<Tab> tabs = visibleTabs();
+        if (index >= 0 && index < tabs.size()) selectTab(tabs.get(index));
     }
 
     private void selectTab(Tab t) {
         leaveAmountInput();
         leaveCompose();
-        if (marketPriceBox != null) this.removeWidget(marketPriceBox);
-        if (marketAmountBox != null) this.removeWidget(marketAmountBox);
-        if (lottoNumberBox != null) this.removeWidget(lottoNumberBox);
         socPage = 0;
         current = t;
-        if (current == Tab.MARKET && marketPriceBox != null) this.addWidget(marketPriceBox);
-        if (current == Tab.MARKET && marketAmountBox != null) this.addWidget(marketAmountBox);
-        if (current == Tab.GAMES && lottoNumberBox != null) this.addWidget(lottoNumberBox);
+        lastTab = t;
         mode = Mode.LIST;
         page = 0;
         shopPage = 0;
+        homePage = 0;
+        boardPage = 0;
+        tabChangedAt = System.currentTimeMillis();
+        syncWidgets();
         requestSync();
-        if (current == Tab.MARKET) ClientPlayNetworking.send(new Packets.MarketRequest());
+        if (current == Tab.SHOP) ClientPlayNetworking.send(new Packets.MarketRequest());
+    }
+
+    private void setShopMode(ShopMode m) {
+        shopMode = m;
+        shopPage = 0;
+        boardPage = 0;
+        syncWidgets();
+        if (m == ShopMode.BOARD) ClientPlayNetworking.send(new Packets.MarketRequest());
     }
 
     private void startPay(Packets.PlayerEntry entry) {
@@ -239,14 +316,15 @@ public class EconomyScreen extends Screen {
     // ------------------------------------------------------------------ Zeichen-Helfer
 
     private void text(GuiGraphicsExtractor g, String s, int x, int y, int color, float p) {
-        g.text(this.font, s, x, y, Theme.alpha(color, p), false);
+        g.text(this.font, s, x, y, Theme.alpha(color, p), true);
     }
 
     private void textRight(GuiGraphicsExtractor g, String s, int rightX, int y, int color, float p) {
-        g.text(this.font, s, rightX - this.font.width(s), y, Theme.alpha(color, p), false);
+        g.text(this.font, s, rightX - this.font.width(s), y, Theme.alpha(color, p), true);
     }
 
     private String fit(String s, int maxWidth) {
+        if (s == null) return "";
         if (this.font.width(s) <= maxWidth) return s;
         String cut = s;
         while (cut.length() > 1 && this.font.width(cut + "..") > maxWidth) {
@@ -269,16 +347,18 @@ public class EconomyScreen extends Screen {
             bg = Theme.HOVER;
             fg = Theme.MUTED;
         } else if (primary) {
-            bg = hover ? 0xFFFFA64D : Theme.ORANGE;
+            bg = hover ? Theme.accentHover() : Theme.accent();
             fg = 0xFF14161C;
         } else {
             bg = hover ? 0xFF30354A : Theme.HOVER;
             fg = Theme.TEXT;
         }
+        if (hover) Theme.round(g, x - 1, y - 1, x + w + 1, y + h + 1, Theme.alpha(Theme.accent(), 0.45f * p));
         Theme.round(g, x, y, x + w, y + h, Theme.alpha(bg, p));
-        int tx = x + (w - this.font.width(label)) / 2;
-        int ty = y + (h - this.font.lineHeight) / 2;
-        g.text(this.font, label, tx, ty, Theme.alpha(fg, p), false);
+        String shown = fit(label, w - 4);
+        int tx = x + (w - this.font.width(shown)) / 2;
+        int ty = y + (h - this.font.lineHeight) / 2 + 1;
+        g.text(this.font, shown, tx, ty, Theme.alpha(fg, p), false);
         if (enabled) {
             buttons.add(new Btn(x, y, w, h, action));
         }
@@ -290,57 +370,93 @@ public class EconomyScreen extends Screen {
     public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float delta) {
         super.extractRenderState(g, mouseX, mouseY, delta);
         buttons.clear();
+        long now = System.currentTimeMillis();
 
         float p = progress();
-        left = (this.width - W) / 2;
-        top = (this.height - H) / 2 + (int) ((1f - p) * 14f);
+        W = this.width;
+        H = this.height;
+        left = 0;
+        top = 0;
+        // Kompakter Modus bei grosser GUI-Skalierung (z. B. Gui Scale 4): schmalere Sidebar, kleinere Abstaende
+        compact = H < 235 || W < 420;
+        SIDEBAR_W = compact ? 96 : 128;
+        if (current == Tab.ADMIN && !isAdmin()) selectTab(Tab.ACCOUNT); // Admin-Bereich nur fuer Admins
+        int accent = Theme.accent();
 
-        Theme.round(g, left, top, left + W, top + H, Theme.alpha(Theme.BG, p));
-        Theme.round(g, left, top, left + SIDEBAR_W, top + H, Theme.alpha(Theme.SIDEBAR, p));
+        // Vollbild-Hintergrund mit sanftem Einblenden
+        g.fill(0, 0, W, H, Theme.alpha(Theme.BG, 0.97f * p));
+        // Sidebar gleitet von links herein
+        int sbx = left - (int) ((1f - p) * SIDEBAR_W);
+        Theme.round(g, sbx, top, sbx + SIDEBAR_W, top + H, Theme.SIDEBAR);
+        g.fill(sbx + SIDEBAR_W - 1, top, sbx + SIDEBAR_W, top + H, Theme.alpha(accent, 0.25f));
 
-        g.text(this.font, fit(ClientEconomyState.displayName, SIDEBAR_W - 20), left + 12, top + 14,
-                Theme.alpha(Theme.ORANGE, p), true);
-        g.fill(left + 12, top + 28, left + SIDEBAR_W - 12, top + 29, Theme.alpha(Theme.HOVER, p));
+        g.text(this.font, fit(ClientEconomyState.displayName, SIDEBAR_W - 20), sbx + 12, top + 12, accent, true);
+        // Akzentlinie wandert langsam hin und her
+        int slide = (int) ((Math.sin(now / 900.0) * 0.5 + 0.5) * (SIDEBAR_W - 24 - 28));
+        g.fill(sbx + 12, top + 26, sbx + SIDEBAR_W - 12, top + 27, Theme.alpha(Theme.HOVER, p));
+        g.fill(sbx + 12 + slide, top + 26, sbx + 12 + slide + 28, top + 27, Theme.alpha(accent, p));
 
-        Tab[] tabs = Tab.values();
-        for (int i = 0; i < tabs.length; i++) {
-            Tab t = tabs[i];
-            int x = tabX(), y = tabY(i), w = tabW();
-            boolean hover = inside(mouseX, mouseY, x, y, w, TAB_H);
+        List<Tab> tabs = visibleTabs();
+        int th = tabH();
+        int selIndex = Math.max(0, tabs.indexOf(current));
+        float targetY = tabY(selIndex);
+        if (selY < 0) selY = targetY;
+        selY += (targetY - selY) * 0.28f;
+        int sy = Math.round(selY);
+        Theme.round(g, sbx + 8, sy, sbx + 8 + tabW(), sy + th, Theme.alpha(Theme.CARD, p));
+        g.fill(sbx + 8, sy + 4, sbx + 10, sy + th - 4, Theme.alpha(accent, p));
+
+        for (int i = 0; i < tabs.size(); i++) {
+            Tab t = tabs.get(i);
+            int x = sbx + 8, y = tabY(i), w = tabW();
+            boolean hover = inside(mouseX, mouseY, tabX(), y, w, th);
             boolean selected = t == current;
-            boolean locked = t.adminOnly && !isAdmin();
-
-            if (selected) {
-                Theme.round(g, x, y, x + w, y + TAB_H, Theme.alpha(Theme.CARD, p));
-                g.fill(x, y + 4, x + 2, y + TAB_H - 4, Theme.alpha(Theme.ORANGE, p));
-            } else if (hover && !locked) {
-                Theme.round(g, x, y, x + w, y + TAB_H, Theme.alpha(Theme.HOVER, p));
+            if (!selected && hover) Theme.round(g, x, y, x + w, y + th, Theme.alpha(Theme.HOVER, p));
+            int color = selected ? Theme.TEXT : (hover ? 0xFFC9CEDC : Theme.MUTED);
+            int off = selected ? 4 : (hover ? 3 : 0); // kleiner Schub nach rechts
+            String key = i < 9 ? Integer.toString(i + 1) : (i == 9 ? "0" : "");
+            g.text(this.font, fit(t.label(), w - (compact ? 16 : 30)), x + (compact ? 7 : 10) + off, y + (th - this.font.lineHeight) / 2 + 1, Theme.alpha(color, p), selected);
+            if (!key.isEmpty() && !compact) {
+                g.text(this.font, key, x + w - 4 - this.font.width(key), y + (th - this.font.lineHeight) / 2 + 1, Theme.alpha(Theme.MUTED, 0.55f * p), false);
             }
-
-            int color = locked ? Theme.MUTED : (selected ? Theme.TEXT : Theme.MUTED);
-            String label = t.label() + (locked ? "  \u2022" : "");
-            g.text(this.font, label, x + 10, y + (TAB_H - this.font.lineHeight) / 2, Theme.alpha(color, p), false);
         }
+        if (!compact) g.text(this.font, "ESC = Schliessen", sbx + 12, top + H - 14, Theme.alpha(Theme.MUTED, p), false);
 
-        int cx = left + SIDEBAR_W + 14;
-        int cy = top + 14;
-        int cw = W - SIDEBAR_W - 28;
+        // Inhaltsbereich (zentriert, begrenzte Breite damit nichts auseinanderlaeuft)
+        int cw = Math.max(190, Math.min(W - SIDEBAR_W - (compact ? 22 : 40), 640));
+        int cx = left + SIDEBAR_W + Math.max(compact ? 9 : 14, (W - SIDEBAR_W - cw) / 2);
+        int cy = top + (compact ? 8 : 14);
+        float ct = easeOut(tabT() / 0.2f);
+        float pc = p * ct;
+        int slideX = (int) ((1f - ct) * 14f);
 
-        g.text(this.font, current.label(), cx, cy, Theme.alpha(Theme.TEXT, p), true);
-        g.fill(cx, cy + 14, cx + 28, cy + 16, Theme.alpha(Theme.ORANGE, p));
+        // Kopf: Titel links, Kontostand rechts
+        g.text(this.font, current.label(), cx + slideX, cy, Theme.alpha(Theme.TEXT, pc), true);
+        int ul = (int) (28 + 40 * ct);
+        g.fill(cx + slideX, cy + 13, cx + slideX + ul, cy + 15, Theme.alpha(accent, pc));
+        String bal = Money.format(ClientEconomyState.balance);
+        textRight(g, bal, cx + cw, cy, Theme.GREEN, pc);
 
+        int contentY = cy + (compact ? 22 : 26);
+        int availH = H - contentY - (compact ? 6 : 12);
+        payRows = Math.max(2, (availH - 42 - 14 - 18) / 26);
+        shopRows = Math.max(3, (availH - 64 - 18) / 24);
+        socRows = Math.max(2, (availH - 24 - 18) / 26);
+        homeRows = Math.max(2, (availH - 44 - 16) / 30);
+        boardRows = Math.max(2, (availH - 22 - 20) / 22);
+
+        int ccx = cx + slideX;
         switch (current) {
-            case ACCOUNT -> renderAccount(g, cx, cy + 26, cw, p);
-            case ECONOMY -> renderEconomy(g, mouseX, mouseY, delta, cx, cy + 26, cw, p);
-            case SHOP -> renderShop(g, mouseX, mouseY, cx, cy + 26, cw, p);
-            case MARKET -> renderMarket(g, mouseX, mouseY, cx, cy + 26, cw, p);
-            case STOCK -> renderStock(g, mouseX, mouseY, cx, cy + 26, cw, p);
-            case REWARDS -> renderRewards(g, mouseX, mouseY, cx, cy + 26, cw, p);
-            case SOCIAL -> renderSocial(g, mouseX, mouseY, delta, cx, cy + 26, cw, p);
-            case SETTINGS -> renderSettings(g, cx, cy + 26, cw, p);
-            case ADMIN -> renderAdmin(g, mouseX, mouseY, delta, cx, cy + 26, cw, p);
-            case GAMES -> renderGames(g, mouseX, mouseY, cx, cy + 26, cw, p);
-            default -> renderPlaceholder(g, cx, cy + 26, cw, p);
+            case ACCOUNT -> renderAccount(g, ccx, contentY, cw, pc);
+            case ECONOMY -> renderEconomy(g, mouseX, mouseY, delta, ccx, contentY, cw, pc);
+            case SHOP -> renderShop(g, mouseX, mouseY, ccx, contentY, cw, pc);
+            case STOCK -> renderStock(g, mouseX, mouseY, ccx, contentY, cw, pc);
+            case HOMES -> renderHomes(g, mouseX, mouseY, ccx, contentY, cw, pc);
+            case REWARDS -> renderRewards(g, mouseX, mouseY, ccx, contentY, cw, pc);
+            case SOCIAL -> renderSocial(g, mouseX, mouseY, delta, ccx, contentY, cw, pc);
+            case GAMES -> renderGames(g, mouseX, mouseY, ccx, contentY, cw, pc);
+            case SETTINGS -> renderSettings(g, mouseX, mouseY, ccx, contentY, cw, pc);
+            case ADMIN -> renderAdmin(g, mouseX, mouseY, delta, ccx, contentY, cw, pc);
         }
     }
 
@@ -349,15 +465,16 @@ public class EconomyScreen extends Screen {
     private void renderAccount(GuiGraphicsExtractor g, int x, int y, int w, float p) {
         LocalPlayer player = this.minecraft.player;
         if (player == null) return;
+        float grow = easeOut(tabT() / 0.6f);
 
         Theme.round(g, x, y, x + w, y + 44, Theme.alpha(Theme.CARD, p));
-        g.text(this.font, player.getName().getString(), x + 12, y + 10, Theme.alpha(Theme.TEXT, p), true);
+        g.fill(x + 1, y + 8, x + 3, y + 36, Theme.alpha(Theme.accent(), p));
+        g.text(this.font, fit(player.getName().getString(), w - 120), x + 12, y + 10, Theme.alpha(Theme.TEXT, p), true);
         text(g, tr("account.level", ClientEconomyState.level), x + 12, y + 26, Theme.MUTED, p);
         if (ClientEconomyState.rank > 0) {
             boolean owner = ClientEconomyState.rank >= 2;
-            g.text(this.font, tr(owner ? "rank.owner" : "rank.admin"),
-                    x + w - 12 - this.font.width(tr(owner ? "rank.owner" : "rank.admin")), y + 10,
-                    Theme.alpha(owner ? GOLD : Theme.ORANGE, p), true);
+            String r = tr(owner ? "rank.owner" : "rank.admin");
+            g.text(this.font, r, x + w - 12 - this.font.width(r), y + 10, Theme.alpha(owner ? GOLD : Theme.accent(), p), true);
         }
 
         int by = y + 52;
@@ -365,11 +482,12 @@ public class EconomyScreen extends Screen {
         float maxHealth = Math.max(1f, player.getMaxHealth());
         bar(g, x + 12, by + 10, w - 24, tr("account.health"),
                 String.format("%.0f / %.0f", player.getHealth(), maxHealth),
-                player.getHealth() / maxHealth, Theme.HEALTH, p);
+                player.getHealth() / maxHealth * grow, Theme.HEALTH, p);
         int food = player.getFoodData().getFoodLevel();
-        bar(g, x + 12, by + 34, w - 24, tr("account.hunger"), food + " / 20", food / 20f, Theme.FOOD, p);
+        bar(g, x + 12, by + 34, w - 24, tr("account.hunger"), food + " / 20", food / 20f * grow, Theme.FOOD, p);
 
         int my = by + 70;
+        if (my + 40 > H - 6) return; // Kontostand steht ohnehin oben rechts
         Theme.round(g, x, my, x + w, my + 40, Theme.alpha(Theme.CARD, p));
         text(g, tr("account.balance"), x + 12, my + 8, Theme.MUTED, p);
         g.text(this.font, Money.format(ClientEconomyState.balance), x + 12, my + 21, Theme.alpha(Theme.GREEN, p), true);
@@ -385,158 +503,6 @@ public class EconomyScreen extends Screen {
         if (fw >= 4) {
             Theme.round(g, x, by, x + fw, by + 6, Theme.alpha(color, p));
         }
-    }
-
-    private void renderPlaceholder(GuiGraphicsExtractor g, int x, int y, int w, float p) {
-        Theme.round(g, x, y, x + w, y + 44, Theme.alpha(Theme.CARD, p));
-        text(g, tr("soon"), x + 12, y + 18, Theme.MUTED, p);
-    }
-
-    private void renderSettings(GuiGraphicsExtractor g, int x, int y, int w, float p) {
-        Theme.round(g,x,y,x+w,y+62,Theme.alpha(Theme.CARD,p));
-        text(g,"HUD-Position",x+12,y+10,Theme.TEXT,p);
-        text(g,"Ziehe die Kontenanzeige an eine beliebige Ecke oder Position.",x+12,y+28,Theme.MUTED,p);
-        text(g,"Position bleibt lokal gespeichert. Das M-Menü passt sich dem Vollbild an.",x+12,y+44,Theme.MUTED,p);
-        Theme.round(g,x,y+72,x+w,y+114,Theme.alpha(Theme.CARD,p));
-        text(g,"Bedienung",x+12,y+81,Theme.TEXT,p);
-        text(g,"Mausklicks und Touch-Taps verwenden dieselben Menuelemente.",x+12,y+99,Theme.MUTED,p);
-    }
-
-    // ------------------------------------------------------------------ Marktplatz und Kursmarkt
-
-    private void runCommand(String command) {
-        if (this.minecraft != null && this.minecraft.player != null) this.minecraft.player.connection.sendCommand(command);
-    }
-
-    private void renderMarket(GuiGraphicsExtractor g, int mx, int my, int x, int y, int w, float p) {
-        if (this.minecraft == null || this.minecraft.player == null) return;
-        var inventory = this.minecraft.player.getInventory();
-        Theme.round(g,x,y,x+w,y+244,Theme.alpha(Theme.CARD,p));
-        text(g,"Dein Inventar – Item auswählen",x+10,y+5,Theme.TEXT,p);
-        int gridX=x+10, gridY=y+22;
-        for (int slot=0; slot<36; slot++) {
-            int col=slot%9, row=slot/9, sx=gridX+col*21, sy=gridY+row*20;
-            var stack=inventory.getItem(slot);
-            boolean chosen=!stack.isEmpty() && !selectedMarketItem.isEmpty() && BuiltInRegistries.ITEM.getKey(stack.getItem()).toString().equals(selectedMarketItem);
-            Theme.round(g,sx,sy,sx+19,sy+18,Theme.alpha(chosen?Theme.HOVER:Theme.BG,p));
-            if (!stack.isEmpty()) {
-                g.item(stack,sx+1,sy+1);
-                if (stack.getCount()>1) text(g,Integer.toString(stack.getCount()),sx+11,sy+10,Theme.TEXT,p);
-            }
-        }
-        var selected = selectedMarketItem.isEmpty() ? net.minecraft.world.item.ItemStack.EMPTY : ItemIcons.stack(selectedMarketItem);
-        text(g, selected.isEmpty()?"Kein Item ausgewählt":"Ausgewählt: "+fit(selected.getHoverName().getString(),100),x+10,y+105,Theme.TEXT,p);
-        text(g,"Menge",x+10,y+123,Theme.MUTED,p);
-        text(g,"Preis in Coins",x+78,y+123,Theme.MUTED,p);
-        if (marketAmountBox != null && marketPriceBox != null) {
-            marketAmountText=marketAmountBox.getValue(); marketPriceText=marketPriceBox.getValue();
-            Theme.round(g,x+8,y+137,x+68,y+157,Theme.alpha(Theme.HOVER,p));
-            marketAmountBox.setX(x+14); marketAmountBox.setY(y+139); marketAmountBox.setWidth(48); marketAmountBox.extractRenderState(g,mx,my,0);
-            Theme.round(g,x+76,y+137,x+194,y+157,Theme.alpha(Theme.HOVER,p));
-            marketPriceBox.setX(x+82); marketPriceBox.setY(y+139); marketPriceBox.setWidth(106); marketPriceBox.extractRenderState(g,mx,my,0);
-            button(g,mx,my,x+202,y+136,w-212,22,"EINSTELLEN",!selectedMarketItem.isEmpty(),p,()->{
-                try {
-                    int amount=Integer.parseInt(marketAmountBox.getValue().trim());
-                    long price=Long.parseLong(marketPriceBox.getValue().trim());
-                    if(amount>0 && amount<=64 && price>0) ClientPlayNetworking.send(new Packets.MarketCreate(selectedMarketItem,amount,price));
-                } catch(NumberFormatException ignored) { }
-            });
-        }
-        text(g,"Aktuelle Angebote",x+10,y+163,Theme.TEXT,p);
-        button(g,mx,my,x+174,y+160,86,16,"AKTUALISIEREN",true,p,()->ClientPlayNetworking.send(new Packets.MarketRequest()));
-        List<Packets.MarketEntry> listings=ClientEconomyState.market;
-        int pages=Math.max(1,(listings.size()+2)/3); marketPage=Math.min(marketPage,pages-1);
-        int from=marketPage*3, to=Math.min(listings.size(),from+3);
-        int rowY=y+178;
-        for(int i=from;i<to;i++) {
-            Packets.MarketEntry e=listings.get(i); int yy=rowY+(i-from)*21;
-            Theme.round(g,x+7,yy,x+w-7,yy+20,Theme.alpha(Theme.BG,p));
-            ItemIcons.draw(g,e.item(),x+10,yy+3);
-            text(g,fit(ItemIcons.name(e.item()),78),x+30,yy+7,Theme.TEXT,p);
-            text(g,"x"+e.amount(),x+112,yy+7,Theme.MUTED,p);
-            text(g,Money.format(e.price()),x+145,yy+7,Theme.GREEN,p);
-            var sellerInfo = this.minecraft.getConnection() == null ? null : this.minecraft.getConnection().getPlayerInfo(e.seller());
-            if (sellerInfo != null) PlayerFaceExtractor.extractRenderState(g, sellerInfo.getSkin(), x+199, yy+2, 16);
-            else { g.item(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.PLAYER_HEAD), x+199, yy+2); }
-            text(g,fit(e.sellerName(),55),x+218,yy+7,Theme.MUTED,p);
-            if (e.seller().equals(this.minecraft.player.getUUID()))
-                button(g,mx,my,x+w-55,yy+2,46,16,"ENTF.",false,p,()->ClientPlayNetworking.send(new Packets.MarketCancel(e.id())));
-            else
-                button(g,mx,my,x+w-55,yy+2,46,16,"KAUFEN",true,p,()->ClientPlayNetworking.send(new Packets.MarketBuy(e.id())));
-        }
-        if(listings.isEmpty()) text(g,"Noch keine Angebote vorhanden.",x+12,y+190,Theme.MUTED,p);
-        else if(pages>1) {
-            button(g,mx,my,x+w-74,y+162,28,15,"<",marketPage>0,p,()->marketPage--);
-            text(g,(marketPage+1)+"/"+pages,x+w-43,y+166,Theme.MUTED,p);
-            button(g,mx,my,x+w-22,y+162,18,15,">",marketPage<pages-1,p,()->marketPage++);
-        }
-    }
-
-    private void renderStock(GuiGraphicsExtractor g, int mx, int my, int x, int y, int w, float p) {
-        Theme.round(g,x,y,x+w,y+42,Theme.alpha(Theme.CARD,p));
-        text(g,"Virtueller Kursmarkt",x+12,y+8,Theme.TEXT,p);
-        text(g,"Spielinterne Kurse ändern sich täglich.",x+12,y+24,Theme.MUTED,p);
-        button(g,mx,my,x+8,y+50,w-16,21,"Kurse aktualisieren",true,p,()->runCommand("stock list"));
-        String[] symbols={"GOLD","IRON","DIAMOND"};
-        int yy=y+78;
-        for(String symbol:symbols){
-            Theme.round(g,x,yy,x+w,yy+32,Theme.alpha(Theme.CARD,p));
-            text(g,symbol,x+12,yy+11,Theme.TEXT,p);
-            button(g,mx,my,x+w-94,yy+5,40,21,"+1",true,p,()->runCommand("stock buy "+symbol+" 1"));
-            button(g,mx,my,x+w-48,yy+5,40,21,"−1",false,p,()->runCommand("stock sell "+symbol+" 1"));
-            yy+=38;
-        }
-    }
-
-
-    // ------------------------------------------------------------------ Glücksrad und Lotto
-
-    private long wheelAnimationStarted;
-    private void renderGames(GuiGraphicsExtractor g, int mx, int my, int x, int y, int w, float p) {
-        int cardH = 132;
-        Theme.round(g, x, y, x + w, y + cardH, Theme.alpha(Theme.CARD, p));
-        Theme.round(g, x + 10, y + 10, x + 14, y + cardH - 10, Theme.alpha(0xFF8B6CFF, p));
-        int size = Math.min(108, Math.max(76, cardH - 20));
-        int wheelX = x + w - size - 18, wheelY = y + 10;
-        double elapsed = wheelAnimationStarted == 0 ? 0 : (System.currentTimeMillis() - wheelAnimationStarted) / 1000.0;
-        double speed = elapsed < 0.15 ? 1.0 : elapsed < 4.2 ? 1.0 + Math.min(1.0, (4.2-elapsed)/4.2) * 1.8 : 0.0;
-        double angle = System.currentTimeMillis() / (speed == 0 ? 1200.0 : 95.0 / speed);
-        Theme.round(g, wheelX, wheelY, wheelX + size, wheelY + size, Theme.alpha(0xFF171C2B, p));
-        int[] colors = {0xFF9C7BFF,0xFF4BC9E8,0xFFFFC857,0xFF56D6A5,0xFFEF7197,0xFF658BFF,0xFFB78AFF,0xFFFFA64D};
-        for (int i = 0; i < 8; i++) {
-            double a = angle + i * Math.PI / 4.0;
-            int sx = wheelX + size/2 + (int)(Math.cos(a) * (size*0.34));
-            int sy = wheelY + size/2 + (int)(Math.sin(a) * (size*0.34));
-            Theme.round(g, sx - 7, sy - 7, sx + 7, sy + 7, Theme.alpha(colors[i], p));
-        }
-        Theme.round(g, wheelX + size/2 - 10, wheelY + size/2 - 10, wheelX + size/2 + 10, wheelY + size/2 + 10, Theme.alpha(0xFFF5F6FA, p));
-        text(g, "GLÜCKSRAD", x + 24, y + 15, Theme.TEXT, p);
-        text(g, "Täglicher Gratis-Dreh · Gewinne bis zu 750 Coins", x + 24, y + 37, Theme.MUTED, p);
-        text(g, "MEGA-JACKPOT: 1.000.000 Coins · Chance: 1 zu 100.000", x + 24, y + 55, 0xFFFFC857, p);
-        text(g, "Der Gewinn wird sicher serverseitig ausgelost.", x + 24, y + 73, Theme.MUTED, p);
-        button(g, mx, my, x + 24, y + 96, 142, 25, "GLÜCKSRAD DREHEN", true, p, () -> { wheelAnimationStarted = System.currentTimeMillis(); runCommand("wheel spin"); });
-        button(g, mx, my, x + 174, y + 96, 100, 25, "DREH-LOG", false, p, () -> runCommand("wheel history"));
-
-        int ly = y + 142;
-        Theme.round(g, x, ly, x + w, ly + 112, Theme.alpha(Theme.CARD, p));
-        Theme.round(g, x + 10, ly + 10, x + 14, ly + 102, Theme.alpha(0xFF45C9E8, p));
-        text(g, "BSB LOTTO", x + 24, ly + 12, Theme.TEXT, p);
-        if (isAdmin()) button(g, mx, my, x + w - 92, ly + 8, 80, 18, "ZIEHUNG", false, p, () -> runCommand("lotto draw"));
-        text(g, "Jackpot wächst mit jedem Ticket · Ziehung wöchentlich", x + 24, ly + 30, Theme.MUTED, p);
-        text(g, "Ticket: 100 Coins · Zahlenbereich: 1–49", x + 24, ly + 46, Theme.MUTED, p);
-        button(g, mx, my, x + 24, ly + 70, 92, 22, "JACKPOT", false, p, () -> runCommand("lotto info"));
-        button(g, mx, my, x + 122, ly + 70, 92, 22, "ZUFALLSZAHL", true, p, () -> runCommand("lotto buy"));
-        if (lottoNumberBox != null) {
-            lottoNumberText = lottoNumberBox.getValue();
-            Theme.round(g, x + 220, ly + 71, x + 260, ly + 92, Theme.alpha(Theme.HOVER, p));
-            lottoNumberBox.setX(x + 225); lottoNumberBox.setY(ly + 73); lottoNumberBox.setWidth(30);
-            lottoNumberBox.extractRenderState(g, mx, my, 0);
-            button(g, mx, my, x + 264, ly + 70, 62, 22, "KAUFEN", false, p, () -> {
-                try { int chosen = Integer.parseInt(lottoNumberBox.getValue().trim()); if (chosen >= 1 && chosen <= 49) runCommand("lotto buy " + chosen); }
-                catch (NumberFormatException ignored) { }
-            });
-        }
-        text(g, "Eigene Zahl: /lotto buy <1-49> · Verlauf: /lotto history", x + 24, ly + 96, Theme.MUTED, p);
     }
 
     // ------------------------------------------------------------------ Economy (Pay)
@@ -569,24 +535,26 @@ public class EconomyScreen extends Screen {
 
         if (players.isEmpty()) {
             Theme.round(g, x, y + 14, x + w, y + 44, Theme.alpha(Theme.CARD, p));
-            text(g, tr("economy.no_players"), x + 12, y + 25, Theme.MUTED, p);
+            text(g, fit(tr("economy.no_players"), w - 24), x + 12, y + 25, Theme.MUTED, p);
             return;
         }
 
-        int pages = (players.size() + PAY_ROWS - 1) / PAY_ROWS;
+        int pages = (players.size() + payRows - 1) / payRows;
         if (page >= pages) page = pages - 1;
 
         int ry = y + 14;
-        for (int i = page * PAY_ROWS; i < Math.min(players.size(), (page + 1) * PAY_ROWS); i++) {
+        int first = page * payRows;
+        for (int i = first; i < Math.min(players.size(), (page + 1) * payRows); i++) {
             Packets.PlayerEntry entry = players.get(i);
-            Theme.round(g, x, ry, x + w, ry + 22, Theme.alpha(Theme.CARD, p));
-            text(g, fit(entry.name(), w - 70), x + 12, ry + 7, Theme.TEXT, p);
-            button(g, mx, my, x + w - 48, ry + 3, 42, 16, tr("economy.pay"), true, p, () -> startPay(entry));
+            float rp = rowP(i - first, p);
+            Theme.round(g, x, ry, x + w, ry + 22, Theme.alpha(Theme.CARD, rp));
+            text(g, fit(entry.name(), w - 80), x + 12, ry + 7, Theme.TEXT, rp);
+            button(g, mx, my, x + w - 52, ry + 3, 46, 16, tr("economy.pay"), true, rp, () -> startPay(entry));
             ry += 26;
         }
 
         if (pages > 1) {
-            renderPager(g, mx, my, x, w, y + 14 + PAY_ROWS * 26 + 2, page, pages, p,
+            renderPager(g, mx, my, x, w, y + 14 + payRows * 26 + 2, page, pages, p,
                     () -> { if (page > 0) page--; }, () -> { if (page < pages - 1) page++; });
         }
     }
@@ -594,14 +562,14 @@ public class EconomyScreen extends Screen {
     private void renderPager(GuiGraphicsExtractor g, int mx, int my, int x, int w, int py,
                              int currentPage, int pages, float p, Runnable prev, Runnable next) {
         String label = (currentPage + 1) + " / " + pages;
-        textRight(g, label, x + w - 40, py + 3, Theme.MUTED, p);
-        button(g, mx, my, x + w - 36, py, 16, 14, "<", false, p, prev);
-        button(g, mx, my, x + w - 18, py, 16, 14, ">", false, p, next);
+        textRight(g, label, x + w - 42, py + 3, Theme.MUTED, p);
+        button(g, mx, my, x + w - 38, py, 17, 14, "<", false, p, prev);
+        button(g, mx, my, x + w - 19, py, 17, 14, ">", false, p, next);
     }
 
     private void renderAmount(GuiGraphicsExtractor g, int mx, int my, float delta, int x, int y, int w, float p) {
         amountText = amountBox.getValue();
-        text(g, tr("economy.pay_to", target.name()), x, y, Theme.TEXT, p);
+        text(g, fit(tr("economy.pay_to", target.name()), w), x, y, Theme.TEXT, p);
 
         int iy = y + 16;
         Theme.round(g, x, iy, x + w, iy + 22, Theme.alpha(Theme.CARD, p));
@@ -634,8 +602,8 @@ public class EconomyScreen extends Screen {
 
     private void renderConfirm(GuiGraphicsExtractor g, int mx, int my, int x, int y, int w, float p) {
         Theme.round(g, x, y, x + w, y + 56, Theme.alpha(Theme.CARD, p));
-        text(g, tr("economy.confirm_q", Money.format(amount)), x + 12, y + 12, Theme.TEXT, p);
-        text(g, tr("economy.confirm_to", target.name()), x + 12, y + 28, Theme.MUTED, p);
+        text(g, fit(tr("economy.confirm_q", Money.format(amount)), w - 24), x + 12, y + 12, Theme.TEXT, p);
+        text(g, fit(tr("economy.confirm_to", target.name()), w - 24), x + 12, y + 28, Theme.MUTED, p);
 
         int by = y + 66;
         button(g, mx, my, x, by, 90, 18, tr("economy.yes"), true, p, () -> {
@@ -645,20 +613,10 @@ public class EconomyScreen extends Screen {
         button(g, mx, my, x + 98, by, 90, 18, tr("economy.no"), false, p, this::backToList);
     }
 
-    // ------------------------------------------------------------------ Shop (Kaufen / Verkaufen)
+    // ------------------------------------------------------------------ Shop (Kaufen / Verkaufen / Anbieten / Angebote)
 
-    private List<Packets.ShopEntry> shopList() {
-        List<Packets.ShopEntry> out = new ArrayList<>();
-        for (Packets.ShopEntry e : ClientEconomyState.shop) {
-            if (!category.equals("all") && !e.category().equals(category)) continue;
-            if (sellMode) {
-                if (e.sell() <= 0 || haveCount(e.item()) <= 0) continue;
-            } else if (e.buy() <= 0) {
-                continue;
-            }
-            out.add(e);
-        }
-        return out;
+    private String lowerName(String id) {
+        return NAME_LOWER.computeIfAbsent(id, k -> ItemIcons.name(k).toLowerCase(Locale.ROOT));
     }
 
     private int haveCount(String itemId) {
@@ -666,15 +624,60 @@ public class EconomyScreen extends Screen {
         return ItemIcons.count(this.minecraft.player.getInventory(), itemId);
     }
 
+    /** Gefilterte Liste wird zwischengespeichert, weil der Shop sehr viele Eintraege haben kann. */
+    private List<Packets.ShopEntry> shopList() {
+        String q = searchBox == null ? "" : searchBox.getValue().trim().toLowerCase(Locale.ROOT);
+        long bucket = shopMode == ShopMode.SELL ? System.currentTimeMillis() / 500L : 0L;
+        String key = shopMode + "|" + category + "|" + q + "|" + ClientEconomyState.shop.size() + "|" + bucket;
+        if (key.equals(shopCacheKey)) return shopCache;
+        List<Packets.ShopEntry> out = new ArrayList<>();
+        for (Packets.ShopEntry e : ClientEconomyState.shop) {
+            if (!category.equals("all") && !e.category().equals(category)) continue;
+            if (shopMode == ShopMode.SELL) {
+                if (e.sell() <= 0 || haveCount(e.item()) <= 0) continue;
+            } else if (e.buy() <= 0) {
+                continue;
+            }
+            if (!q.isEmpty() && !lowerName(e.item()).contains(q) && !e.item().contains(q)) continue;
+            out.add(e);
+        }
+        shopCache = out;
+        shopCacheKey = key;
+        return out;
+    }
+
     private void renderShop(GuiGraphicsExtractor g, int mx, int my, int x, int y, int w, float p) {
-        // Kaufen / Verkaufen
-        button(g, mx, my, x, y, 72, 16, tr("shop.buy_tab"), !sellMode, p, () -> { sellMode = false; shopPage = 0; });
-        button(g, mx, my, x + 76, y, 72, 16, tr("shop.sell_tab"), sellMode, p, () -> { sellMode = true; shopPage = 0; });
-        textRight(g, Money.format(ClientEconomyState.balance), x + w, y + 4, Theme.GREEN, p);
+        // Modus-Leiste: Kaufen | Verkaufen | Anbieten | Angebote
+        String[] labels = {tr("shop.buy_tab"), tr("shop.sell_tab"), tr("shop.offer_tab"), tr("shop.board_tab")};
+        ShopMode[] modes = ShopMode.values();
+        int bw = (w - 3 * 4) / 4;
+        for (int i = 0; i < modes.length; i++) {
+            ShopMode m = modes[i];
+            button(g, mx, my, x + i * (bw + 4), y, bw, 16, labels[i], m == shopMode, p, () -> setShopMode(m));
+        }
+        int y1 = y + 22;
+        switch (shopMode) {
+            case BUY, SELL -> renderShopList(g, mx, my, x, y1, w, p);
+            case OFFER -> renderOffer(g, mx, my, x, y1, w, p);
+            case BOARD -> renderBoard(g, mx, my, x, y1, w, p);
+        }
+    }
+
+    private void renderShopList(GuiGraphicsExtractor g, int mx, int my, int x, int y, int w, float p) {
+        boolean sell = shopMode == ShopMode.SELL;
+        // Suchfeld
+        Theme.round(g, x, y, x + w, y + 16, Theme.alpha(Theme.CARD, p));
+        searchBox.setX(x + 22);
+        searchBox.setY(y);
+        searchBox.setWidth(w - 28);
+        searchBox.extractRenderState(g, mx, my, 0);
+        if (searchBox.getValue().isEmpty()) text(g, tr("shop.search"), x + 22, y + 4, Theme.MUTED, p);
+        g.fill(x + 8, y + 4, x + 13, y + 9, Theme.alpha(Theme.MUTED, p));   // Lupe (einfaches Symbol)
+        g.fill(x + 12, y + 8, x + 15, y + 11, Theme.alpha(Theme.MUTED, p));
 
         // Kategorien
         int chipW = (w - 5 * 3) / 6;
-        int cy = y + 22;
+        int cy = y + 21;
         for (int i = 0; i < CATEGORIES.size(); i++) {
             String cat = CATEGORIES.get(i);
             button(g, mx, my, x + i * (chipW + 3), cy, chipW, 14, tr("cat." + cat), cat.equals(category), p,
@@ -682,77 +685,272 @@ public class EconomyScreen extends Screen {
         }
 
         List<Packets.ShopEntry> list = shopList();
-        int ly = y + 42;
+        int ly = y + 41;
 
         if (list.isEmpty()) {
             Theme.round(g, x, ly, x + w, ly + 30, Theme.alpha(Theme.CARD, p));
-            text(g, tr(sellMode ? "shop.nothing_to_sell" : "shop.empty"), x + 12, ly + 11, Theme.MUTED, p);
+            text(g, fit(tr(sell ? "shop.nothing_to_sell" : "shop.empty"), w - 24), x + 12, ly + 11, Theme.MUTED, p);
             return;
         }
 
-        int pages = (list.size() + SHOP_ROWS - 1) / SHOP_ROWS;
+        int pages = (list.size() + shopRows - 1) / shopRows;
         if (shopPage >= pages) shopPage = pages - 1;
 
         int ry = ly;
-        for (int i = shopPage * SHOP_ROWS; i < Math.min(list.size(), (shopPage + 1) * SHOP_ROWS); i++) {
-            Packets.ShopEntry e = list.get(i);
-            renderShopRow(g, mx, my, e, x, ry, w, p);
+        int first = shopPage * shopRows;
+        for (int i = first; i < Math.min(list.size(), first + shopRows); i++) {
+            renderShopRow(g, mx, my, list.get(i), x, ry, w, rowP(i - first, p), sell);
             ry += 24;
         }
 
         if (pages > 1) {
-            renderPager(g, mx, my, x, w, ly + SHOP_ROWS * 24 + 2, shopPage, pages, p,
+            renderPager(g, mx, my, x, w, ly + shopRows * 24 + 2, shopPage, pages, p,
                     () -> { if (shopPage > 0) shopPage--; }, () -> { if (shopPage < pages - 1) shopPage++; });
         }
     }
 
     private void renderShopRow(GuiGraphicsExtractor g, int mx, int my, Packets.ShopEntry e,
-                               int x, int y, int w, float p) {
+                               int x, int y, int w, float p, boolean sell) {
         Theme.round(g, x, y, x + w, y + 22, Theme.alpha(Theme.CARD, p));
         ItemIcons.draw(g, e.item(), x + 4, y + 3);
-        text(g, fit(ItemIcons.name(e.item()), 98), x + 26, y + 7, Theme.TEXT, p);
+        boolean narrow = w < 280;
+        int bb = narrow ? 24 : 29;
+        int btnW = sell ? 78 : 3 * (bb + 2);
+        int priceW = narrow ? 56 : 70;
+        int nameW = Math.max(50, w - 26 - btnW - priceW - 14);
+        text(g, fit(ItemIcons.name(e.item()), nameW), x + 26, y + 7, Theme.TEXT, p);
+        int px = x + 26 + nameW + 4;
 
-        if (!sellMode) {
-            text(g, Money.format(e.buy()), x + 128, y + 7, Theme.GREEN, p);
-            int bx = x + w - 90;
+        if (!sell) {
+            text(g, fit(Money.format(e.buy()), priceW), px, y + 7, Theme.GREEN, p);
+            int bx = x + w - btnW;
             int[] amounts = {1, 16, 64};
             for (int i = 0; i < amounts.length; i++) {
                 int n = amounts[i];
                 boolean affordable = ClientEconomyState.balance >= e.buy() * n;
-                buttonEx(g, mx, my, bx + i * 30, y + 3, 28, 16, "x" + n, true, affordable, p,
+                buttonEx(g, mx, my, bx + i * (bb + 2), y + 3, bb, 16, "x" + n, true, affordable, p,
                         () -> ClientPlayNetworking.send(new Packets.BuyRequest(e.item(), n)));
             }
         } else {
             int have = haveCount(e.item());
-            text(g, Money.format(e.sell()), x + 128, y + 7, Theme.GREEN, p);
-            text(g, "\u00d7" + have, x + 184, y + 7, Theme.MUTED, p);
+            text(g, fit(Money.format(e.sell()), priceW), px, y + 7, Theme.GREEN, p);
             int bx = x + w - 78;
             button(g, mx, my, bx, y + 3, 28, 16, "x1", false, p,
                     () -> ClientPlayNetworking.send(new Packets.SellRequest(e.item(), 1)));
-            button(g, mx, my, bx + 30, y + 3, 46, 16, tr("shop.sell_all"), true, p,
+            button(g, mx, my, bx + 30, y + 3, 46, 16, tr("shop.sell_all") + " " + have, true, p,
                     () -> ClientPlayNetworking.send(new Packets.SellRequest(e.item(), -1)));
+        }
+    }
+
+    /** Eigene Items aus dem Inventar mit Preis in den Shop (Spieler-Markt) stellen. */
+    private void renderOffer(GuiGraphicsExtractor g, int mx, int my, int x, int y, int w, float p) {
+        if (this.minecraft == null || this.minecraft.player == null) return;
+        var inventory = this.minecraft.player.getInventory();
+        Theme.round(g, x, y, x + w, y + 130, Theme.alpha(Theme.CARD, p));
+        text(g, tr("shop.pick_item"), x + 10, y + 6, Theme.TEXT, p);
+        offerGridX = x + 10;
+        offerGridY = y + 20;
+        for (int slot = 0; slot < 36; slot++) {
+            // Hotbar liegt im Spiel unten: Reihen 1-3 = Slots 9-35, letzte Reihe = Hotbar 0-8
+            int row = slot / 9, col = slot % 9;
+            int invSlot = row == 3 ? col : 9 + row * 9 + col;
+            int sx = offerGridX + col * 21, sy = offerGridY + row * 18;
+            var stack = inventory.getItem(invSlot);
+            boolean chosen = !stack.isEmpty() && !selectedMarketItem.isEmpty()
+                    && BuiltInRegistries.ITEM.getKey(stack.getItem()).toString().equals(selectedMarketItem);
+            boolean hover = inside(mx, my, sx, sy, 19, 17);
+            if (chosen) Theme.round(g, sx - 1, sy - 1, sx + 20, sy + 18, Theme.alpha(Theme.accent(), p));
+            Theme.round(g, sx, sy, sx + 19, sy + 17, Theme.alpha(hover ? Theme.HOVER : Theme.BG, p));
+            if (!stack.isEmpty()) {
+                g.item(stack, sx + 1, sy);
+                if (stack.getCount() > 1) text(g, Integer.toString(stack.getCount()), sx + 10, sy + 10, Theme.TEXT, p);
+            }
+        }
+        var selected = selectedMarketItem.isEmpty() ? net.minecraft.world.item.ItemStack.EMPTY : ItemIcons.stack(selectedMarketItem);
+        int infoX = offerGridX + 9 * 21 + 8;
+        int infoW = x + w - infoX - 8;
+        if (infoW >= 60) {
+            text(g, fit(selected.isEmpty() ? tr("shop.none_selected") : selected.getHoverName().getString(), infoW), infoX, y + 22, Theme.TEXT, p);
+            text(g, fit(tr("shop.offer_hint"), infoW), infoX, y + 36, Theme.MUTED, p);
+        }
+
+        int fy = y + 108;
+        text(g, tr("shop.amount"), x + 10, fy - 11, Theme.MUTED, p);
+        text(g, tr("shop.price"), x + 66, fy - 11, Theme.MUTED, p);
+        marketAmountText = marketAmountBox.getValue();
+        marketPriceText = marketPriceBox.getValue();
+        Theme.round(g, x + 8, fy, x + 60, fy + 18, Theme.alpha(Theme.HOVER, p));
+        marketAmountBox.setX(x + 14); marketAmountBox.setY(fy + 1); marketAmountBox.setWidth(42);
+        marketAmountBox.extractRenderState(g, mx, my, 0);
+        int priceW = Math.max(70, Math.min(110, w - 66 - 100));
+        Theme.round(g, x + 64, fy, x + 64 + priceW, fy + 18, Theme.alpha(Theme.HOVER, p));
+        marketPriceBox.setX(x + 70); marketPriceBox.setY(fy + 1); marketPriceBox.setWidth(priceW - 12);
+        marketPriceBox.extractRenderState(g, mx, my, 0);
+        int bx = x + 64 + priceW + 6;
+        buttonEx(g, mx, my, bx, fy, x + w - 8 - bx, 18, tr("shop.offer_btn"), true, !selectedMarketItem.isEmpty(), p, () -> {
+            try {
+                int amt = Integer.parseInt(marketAmountBox.getValue().trim());
+                long price = Long.parseLong(marketPriceBox.getValue().trim());
+                if (amt > 0 && amt <= 64 && price > 0) {
+                    ClientPlayNetworking.send(new Packets.MarketCreate(selectedMarketItem, amt, price));
+                    setShopMode(ShopMode.BOARD);
+                }
+            } catch (NumberFormatException ignored) { /* ungueltige Eingabe */ }
+        });
+    }
+
+    private void renderBoard(GuiGraphicsExtractor g, int mx, int my, int x, int y, int w, float p) {
+        if (this.minecraft == null || this.minecraft.player == null) return;
+        text(g, tr("shop.board_title"), x, y + 3, Theme.TEXT, p);
+        button(g, mx, my, x + w - 92, y, 92, 16, tr("shop.refresh"), false, p, () -> ClientPlayNetworking.send(new Packets.MarketRequest()));
+        List<Packets.MarketEntry> listings = ClientEconomyState.market;
+        int ly = y + 22;
+        if (listings.isEmpty()) {
+            Theme.round(g, x, ly, x + w, ly + 30, Theme.alpha(Theme.CARD, p));
+            text(g, fit(tr("shop.board_empty"), w - 24), x + 12, ly + 11, Theme.MUTED, p);
+            return;
+        }
+        int pages = Math.max(1, (listings.size() + boardRows - 1) / boardRows);
+        boardPage = Math.min(boardPage, pages - 1);
+        int from = boardPage * boardRows, to = Math.min(listings.size(), from + boardRows);
+        for (int i = from; i < to; i++) {
+            Packets.MarketEntry e = listings.get(i);
+            int yy = ly + (i - from) * 22;
+            float rp = rowP(i - from, p);
+            Theme.round(g, x, yy, x + w, yy + 20, Theme.alpha(Theme.CARD, rp));
+            ItemIcons.draw(g, e.item(), x + 3, yy + 2);
+            boolean mine = e.seller().equals(this.minecraft.player.getUUID());
+            int btnW = 52;
+            int priceW = 72;
+            int sellerW = Math.max(30, Math.min(70, w / 5));
+            int nameW = Math.max(40, w - 24 - btnW - priceW - sellerW - 22);
+            text(g, fit(ItemIcons.name(e.item()) + " x" + e.amount(), nameW), x + 24, yy + 6, Theme.TEXT, rp);
+            int px = x + 24 + nameW + 4;
+            text(g, fit(Money.format(e.price()), priceW), px, yy + 6, Theme.GREEN, rp);
+            text(g, fit(e.sellerName(), sellerW), px + priceW + 4, yy + 6, Theme.MUTED, rp);
+            if (mine) button(g, mx, my, x + w - btnW - 4, yy + 2, btnW, 16, tr("shop.remove"), false, rp, () -> ClientPlayNetworking.send(new Packets.MarketCancel(e.id())));
+            else button(g, mx, my, x + w - btnW - 4, yy + 2, btnW, 16, tr("shop.buy_btn"), true, rp, () -> ClientPlayNetworking.send(new Packets.MarketBuy(e.id())));
+        }
+        if (pages > 1) {
+            renderPager(g, mx, my, x, w, ly + boardRows * 22 + 2, boardPage, pages, p,
+                    () -> { if (boardPage > 0) boardPage--; }, () -> { if (boardPage < pages - 1) boardPage++; });
+        }
+    }
+
+    // ------------------------------------------------------------------ Kursmarkt
+
+    private void runCommand(String command) {
+        if (this.minecraft != null && this.minecraft.player != null) this.minecraft.player.connection.sendCommand(command);
+    }
+
+    private void renderStock(GuiGraphicsExtractor g, int mx, int my, int x, int y, int w, float p) {
+        Theme.round(g, x, y, x + w, y + 36, Theme.alpha(Theme.CARD, p));
+        text(g, tr("stock.title"), x + 12, y + 7, Theme.TEXT, p);
+        text(g, fit(tr("stock.sub"), w - 24), x + 12, y + 21, Theme.MUTED, p);
+        button(g, mx, my, x, y + 42, w, 18, tr("stock.refresh"), true, p, () -> runCommand("stock list"));
+        String[] symbols = {"GOLD", "IRON", "DIAMOND"};
+        int yy = y + 66;
+        for (int i = 0; i < symbols.length; i++) {
+            String symbol = symbols[i];
+            if (yy + 26 > H - 6) break;
+            float rp = rowP(i, p);
+            Theme.round(g, x, yy, x + w, yy + 26, Theme.alpha(Theme.CARD, rp));
+            text(g, symbol, x + 12, yy + 9, Theme.TEXT, rp);
+            button(g, mx, my, x + w - 96, yy + 4, 44, 18, tr("stock.buy"), true, rp, () -> runCommand("stock buy " + symbol + " 1"));
+            button(g, mx, my, x + w - 48, yy + 4, 44, 18, tr("stock.sell"), false, rp, () -> runCommand("stock sell " + symbol + " 1"));
+            yy += 30;
+        }
+    }
+
+    // ------------------------------------------------------------------ Homes
+
+    private static String dimName(String dim) {
+        if (dim == null) return "?";
+        if (dim.endsWith("the_nether")) return "Nether";
+        if (dim.endsWith("the_end")) return "End";
+        if (dim.endsWith("overworld")) return "Overworld";
+        int i = dim.indexOf(':');
+        return i >= 0 ? dim.substring(i + 1) : dim;
+    }
+
+    private static String pretty(String name) {
+        return name.isEmpty() ? name : Character.toUpperCase(name.charAt(0)) + name.substring(1);
+    }
+
+    private void renderHomes(GuiGraphicsExtractor g, int mx, int my, int x, int y, int w, float p) {
+        List<Packets.HomeEntry> homes = ClientEconomyState.homes;
+        int combat = ClientEconomyState.combatLeftSeconds();
+        boolean spectating = ClientEconomyState.spectating;
+
+        boolean canSave = homes.size() < MAX_HOMES && !spectating;
+        buttonEx(g, mx, my, x, y, Math.min(150, w - 80), 20, tr("homes.save"), true, canSave, p,
+                () -> ClientPlayNetworking.send(new Packets.HomeSave("")));
+        textRight(g, homes.size() + " / " + MAX_HOMES, x + w, y + 6, Theme.MUTED, p);
+
+        if (combat > 0) {
+            text(g, fit(tr("homes.combat", combat), w), x, y + 26, Theme.HEALTH, p);
+        } else {
+            text(g, fit(tr("homes.free"), w), x, y + 26, Theme.MUTED, p);
+        }
+
+        int ly = y + 40;
+        if (homes.isEmpty()) {
+            Theme.round(g, x, ly, x + w, ly + 30, Theme.alpha(Theme.CARD, p));
+            text(g, fit(tr("homes.empty"), w - 24), x + 12, ly + 11, Theme.MUTED, p);
+            return;
+        }
+        int pages = (homes.size() + homeRows - 1) / homeRows;
+        if (homePage >= pages) homePage = pages - 1;
+        int first = homePage * homeRows;
+        int ry = ly;
+        for (int i = first; i < Math.min(homes.size(), first + homeRows); i++) {
+            Packets.HomeEntry h = homes.get(i);
+            float rp = rowP(i - first, p);
+            int col = ClientSettings.COLORS[Math.max(0, Math.min(ClientSettings.COLORS.length - 1, h.color()))];
+            Theme.round(g, x, ry, x + w, ry + 28, Theme.alpha(Theme.CARD, rp));
+            Theme.round(g, x + 6, ry + 6, x + 20, ry + 22, Theme.alpha(col, rp));
+            int btns = 34 + 4 + 40 + 4 + 18 + 8;
+            text(g, fit(pretty(h.name()), w - 28 - btns), x + 26, ry + 5, Theme.TEXT, rp);
+            text(g, fit(h.x() + " " + h.y() + " " + h.z() + "  " + dimName(h.dim()), w - 28 - btns), x + 26, ry + 16, Theme.MUTED, rp);
+            int bx = x + w - btns + 4;
+            boolean canTp = combat <= 0 && !spectating;
+            buttonEx(g, mx, my, bx, ry + 6, 34, 16, "TP", true, canTp, rp, () -> ClientPlayNetworking.send(new Packets.HomeTeleport(h.name())));
+            int next = (h.color() + 1) % ClientSettings.COLORS.length;
+            button(g, mx, my, bx + 38, ry + 6, 40, 16, tr("homes.color"), false, rp, () -> ClientPlayNetworking.send(new Packets.HomeColor(h.name(), next)));
+            button(g, mx, my, bx + 82, ry + 6, 18, 16, "X", false, rp, () -> ClientPlayNetworking.send(new Packets.HomeDelete(h.name())));
+            ry += 30;
+        }
+        if (pages > 1) {
+            renderPager(g, mx, my, x, w, ly + homeRows * 30 + 2, homePage, pages, p,
+                    () -> { if (homePage > 0) homePage--; }, () -> { if (homePage < pages - 1) homePage++; });
         }
     }
 
     // ------------------------------------------------------------------ Belohnungen
 
     private void renderRewards(GuiGraphicsExtractor g, int mx, int my, int x, int y, int w, float p) {
+        float grow = easeOut(tabT() / 0.7f);
         // Level + XP
         Theme.round(g, x, y, x + w, y + 44, Theme.alpha(Theme.CARD, p));
-        g.text(this.font, tr("rewards.level", ClientEconomyState.level), x + 12, y + 8,
+        g.text(this.font, tr("rewards.level", ClientEconomyState.level), x + 12, y + 7,
                 Theme.alpha(Theme.TEXT, p), true);
         float frac = ClientEconomyState.xpNeeded <= 0 ? 0f
                 : (float) ClientEconomyState.xp / (float) ClientEconomyState.xpNeeded;
         bar(g, x + 12, y + 20, w - 24, tr("rewards.xp"),
-                ClientEconomyState.xp + " / " + ClientEconomyState.xpNeeded, frac, Theme.ORANGE, p);
+                ClientEconomyState.xp + " / " + ClientEconomyState.xpNeeded, frac * grow, Theme.accent(), p);
 
         // Tagesbelohnung
         int sy = y + 50;
         Theme.round(g, x, sy, x + w, sy + 44, Theme.alpha(Theme.CARD, p));
-        g.text(this.font, tr("rewards.streak", ClientEconomyState.streak), x + 12, sy + 8,
-                Theme.alpha(Theme.TEXT, p), true);
-        text(g, tr("rewards.next", Money.format(ClientEconomyState.nextReward)), x + 12, sy + 26, Theme.MUTED, p);
         boolean can = ClientEconomyState.canClaim;
+        if (can) { // leuchtender Rand, solange etwas abzuholen ist
+            float pulse = 0.25f + 0.2f * (float) Math.sin(System.currentTimeMillis() / 250.0);
+            Theme.round(g, x - 1, sy - 1, x + w + 1, sy + 45, Theme.alpha(Theme.GREEN, pulse * p));
+            Theme.round(g, x, sy, x + w, sy + 44, Theme.alpha(Theme.CARD, p));
+        }
+        g.text(this.font, fit(tr("rewards.streak", ClientEconomyState.streak), w - 120), x + 12, sy + 8,
+                Theme.alpha(Theme.TEXT, p), true);
+        text(g, fit(tr("rewards.next", Money.format(ClientEconomyState.nextReward)), w - 120), x + 12, sy + 26, Theme.MUTED, p);
         buttonEx(g, mx, my, x + w - 104, sy + 13, 92, 18,
                 tr(can ? "rewards.claim" : "rewards.claimed"), true, can, p,
                 () -> ClientPlayNetworking.send(Packets.ClaimDaily.INSTANCE));
@@ -766,15 +964,18 @@ public class EconomyScreen extends Screen {
         text(g, tr("rewards.achievements") + " (" + unlocked + "/" + ACHIEVEMENT_IDS.length + ")",
                 x, ay, Theme.MUTED, p);
 
-        int colW = (w - 8) / 2;
+        int cols = w >= 330 ? 3 : 2;
+        int colW = (w - (cols - 1) * 6) / cols;
         for (int i = 0; i < ACHIEVEMENT_IDS.length; i++) {
             String id = ACHIEVEMENT_IDS[i];
             boolean done = ClientEconomyState.achievements.contains(id);
-            int cx = x + (i % 2) * (colW + 8);
-            int cy = ay + 14 + (i / 2) * 18;
-            Theme.round(g, cx, cy, cx + colW, cy + 16, Theme.alpha(Theme.CARD, p));
-            g.fill(cx + 6, cy + 5, cx + 12, cy + 11, Theme.alpha(done ? Theme.GREEN : Theme.HOVER, p));
-            text(g, fit(tr("ach." + id), colW - 24), cx + 18, cy + 4, done ? Theme.TEXT : Theme.MUTED, p);
+            int cx = x + (i % cols) * (colW + 6);
+            int cy = ay + 14 + (i / cols) * 18;
+            if (cy + 16 > H - 6) continue;
+            float rp = rowP(i, p);
+            Theme.round(g, cx, cy, cx + colW, cy + 16, Theme.alpha(Theme.CARD, rp));
+            g.fill(cx + 6, cy + 5, cx + 12, cy + 11, Theme.alpha(done ? Theme.GREEN : Theme.HOVER, rp));
+            text(g, fit(tr("ach." + id), colW - 24), cx + 18, cy + 4, done ? Theme.TEXT : Theme.MUTED, rp);
         }
     }
 
@@ -822,7 +1023,7 @@ public class EconomyScreen extends Screen {
         msgBox.setWidth(w - 16);
         msgBox.extractRenderState(g, mx, my, delta);
         if (msgBox.getValue().isEmpty()) {
-            text(g, tr(composeKind == 1 ? "social.msg_hint" : "admin.announce_hint"), x + 8, iy + 7, Theme.MUTED, p);
+            text(g, fit(tr(composeKind == 1 ? "social.msg_hint" : "admin.announce_hint"), w - 16), x + 8, iy + 7, Theme.MUTED, p);
         }
 
         int by = iy + 34;
@@ -832,15 +1033,15 @@ public class EconomyScreen extends Screen {
     }
 
     private int[] pageRange(int size) {
-        int pages = Math.max(1, (size + SOC_ROWS - 1) / SOC_ROWS);
+        int pages = Math.max(1, (size + socRows - 1) / socRows);
         if (socPage >= pages) socPage = pages - 1;
         if (socPage < 0) socPage = 0;
-        return new int[] { socPage * SOC_ROWS, Math.min(size, (socPage + 1) * SOC_ROWS), pages };
+        return new int[] { socPage * socRows, Math.min(size, (socPage + 1) * socRows), pages };
     }
 
     private void socPager(GuiGraphicsExtractor g, int mx, int my, int x, int w, int ry, int pages, float p) {
         if (pages > 1) {
-            renderPager(g, mx, my, x, w, ry + SOC_ROWS * 26 + 2, socPage, pages, p,
+            renderPager(g, mx, my, x, w, ry + socRows * 26 + 2, socPage, pages, p,
                     () -> { if (socPage > 0) socPage--; }, () -> { if (socPage < pages - 1) socPage++; });
         }
     }
@@ -903,14 +1104,15 @@ public class EconomyScreen extends Screen {
         int yy = ry;
         for (int i = r[0]; i < r[1]; i++) {
             Packets.FriendEntry f = list.get(i);
-            card(g, x, yy, w, p);
-            g.fill(x + 8, yy + 9, x + 13, yy + 14, Theme.alpha(f.online() ? Theme.GREEN : Theme.MUTED, p));
-            text(g, fit(f.name(), w - 114), x + 18, yy + 7, f.online() ? Theme.TEXT : Theme.MUTED, p);
-            button(g, mx, my, x + w - 22, yy + 3, 16, 16, "X", false, p,
+            float rp = rowP(i - r[0], p);
+            card(g, x, yy, w, rp);
+            g.fill(x + 8, yy + 9, x + 13, yy + 14, Theme.alpha(f.online() ? Theme.GREEN : Theme.MUTED, rp));
+            text(g, fit(f.name(), w - 130), x + 18, yy + 7, f.online() ? Theme.TEXT : Theme.MUTED, rp);
+            button(g, mx, my, x + w - 22, yy + 3, 16, 16, "X", false, rp,
                     () -> ClientPlayNetworking.send(new Packets.FriendRemove(f.id())));
-            buttonEx(g, mx, my, x + w - 56, yy + 3, 30, 16, tr("social.tpa"), true, f.online(), p,
+            buttonEx(g, mx, my, x + w - 60, yy + 3, 34, 16, tr("social.tpa"), true, f.online(), rp,
                     () -> ClientPlayNetworking.send(new Packets.TpaRequest(f.id())));
-            buttonEx(g, mx, my, x + w - 90, yy + 3, 30, 16, tr("social.msg"), false, f.online(), p,
+            buttonEx(g, mx, my, x + w - 98, yy + 3, 34, 16, tr("social.msg"), false, f.online(), rp,
                     () -> startCompose(1, new Packets.PlayerEntry(f.id(), f.name())));
             yy += 26;
         }
@@ -930,16 +1132,17 @@ public class EconomyScreen extends Screen {
         int yy = ry;
         for (int i = r[0]; i < r[1]; i++) {
             Packets.PlayerEntry e = list.get(i);
+            float rp = rowP(i - r[0], p);
             boolean friend = isFriend(e.id());
-            card(g, x, yy, w, p);
-            g.fill(x + 8, yy + 9, x + 13, yy + 14, Theme.alpha(Theme.GREEN, p));
-            text(g, fit(e.name(), w - 156), x + 18, yy + 7, Theme.TEXT, p);
-            button(g, mx, my, x + w - 48, yy + 3, 44, 16, tr("social.ignore"), false, p,
+            card(g, x, yy, w, rp);
+            g.fill(x + 8, yy + 9, x + 13, yy + 14, Theme.alpha(Theme.GREEN, rp));
+            text(g, fit(e.name(), w - 172), x + 18, yy + 7, Theme.TEXT, rp);
+            button(g, mx, my, x + w - 52, yy + 3, 48, 16, tr("social.ignore"), false, rp,
                     () -> ClientPlayNetworking.send(new Packets.IgnoreSet(e.id(), true)));
-            buttonEx(g, mx, my, x + w - 100, yy + 3, 48, 16,
-                    tr(friend ? "social.is_friend" : "social.add_friend"), true, !friend, p,
+            buttonEx(g, mx, my, x + w - 106, yy + 3, 50, 16,
+                    tr(friend ? "social.is_friend" : "social.add_friend"), true, !friend, rp,
                     () -> ClientPlayNetworking.send(new Packets.FriendAdd(e.id())));
-            button(g, mx, my, x + w - 132, yy + 3, 28, 16, tr("social.tpa"), false, p,
+            button(g, mx, my, x + w - 144, yy + 3, 34, 16, tr("social.tpa"), false, rp,
                     () -> ClientPlayNetworking.send(new Packets.TpaRequest(e.id())));
             yy += 26;
         }
@@ -957,9 +1160,10 @@ public class EconomyScreen extends Screen {
         int yy = ry;
         for (int i = r[0]; i < r[1]; i++) {
             Packets.PlayerEntry e = list.get(i);
-            card(g, x, yy, w, p);
-            text(g, fit(e.name(), w - 70), x + 12, yy + 7, Theme.TEXT, p);
-            button(g, mx, my, x + w - 48, yy + 3, 44, 16, tr("social.unignore"), false, p,
+            float rp = rowP(i - r[0], p);
+            card(g, x, yy, w, rp);
+            text(g, fit(e.name(), w - 80), x + 12, yy + 7, Theme.TEXT, rp);
+            button(g, mx, my, x + w - 54, yy + 3, 50, 16, tr("social.unignore"), false, rp,
                     () -> ClientPlayNetworking.send(new Packets.IgnoreSet(e.id(), false)));
             yy += 26;
         }
@@ -975,11 +1179,138 @@ public class EconomyScreen extends Screen {
         int[] r = pageRange(list.size());
         int yy = ry;
         for (int i = r[0]; i < r[1]; i++) {
-            card(g, x, yy, w, p);
-            text(g, fit(list.get(i), w - 24), x + 12, yy + 7, Theme.TEXT, p);
+            float rp = rowP(i - r[0], p);
+            card(g, x, yy, w, rp);
+            text(g, fit(list.get(i), w - 24), x + 12, yy + 7, Theme.TEXT, rp);
             yy += 26;
         }
         socPager(g, 0, 0, x, w, ry, r[2], p);
+    }
+
+    // ------------------------------------------------------------------ Spiele (Glücksrad, Lotto, Minispiel)
+
+    private void renderGames(GuiGraphicsExtractor g, int mx, int my, int x, int y, int w, float p) {
+        String[] labels = {tr("games.wheel"), tr("games.lotto"), tr("games.mini")};
+        int chipW = (w - 2 * 4) / 3;
+        for (int i = 0; i < labels.length; i++) {
+            int idx = i;
+            button(g, mx, my, x + i * (chipW + 4), y, chipW, 16, labels[i], gameSub == i, p, () -> { gameSub = idx; syncWidgets(); });
+        }
+        int ry = y + 24;
+        long now = System.currentTimeMillis();
+        switch (gameSub) {
+            case 0 -> {
+                Theme.round(g, x, ry, x + w, ry + 96, Theme.alpha(Theme.CARD, p));
+                // Kleine, sich drehende Raeder-Vorschau
+                int wx = x + w - 70, wy = ry + 10;
+                Theme.round(g, wx, wy, wx + 56, wy + 56, Theme.alpha(0xFF222736, p));
+                double angle = now / 400.0;
+                for (int i = 0; i < 10; i++) {
+                    double a = angle + i * Math.PI / 5.0;
+                    int sx = wx + 28 + (int) (Math.cos(a) * 19), sy = wy + 28 + (int) (Math.sin(a) * 19);
+                    int color = i == 5 ? 0xFFFFC400 : (i % 2 == 0 ? 0xFF9C7BFF : 0xFF4BC9E8);
+                    Theme.round(g, sx - 4, sy - 4, sx + 4, sy + 4, Theme.alpha(color, p));
+                }
+                Theme.round(g, wx + 23, wy + 23, wx + 33, wy + 33, Theme.alpha(0xFFF5F6FA, p));
+                int tw = w - 90;
+                text(g, tr("wheel.title"), x + 12, ry + 10, Theme.TEXT, p);
+                text(g, fit(tr("wheel.l1"), tw), x + 12, ry + 26, Theme.MUTED, p);
+                text(g, fit(tr("wheel.l2"), tw), x + 12, ry + 38, Theme.MUTED, p);
+                button(g, mx, my, x + 12, ry + 62, Math.min(130, tw), 22, tr("wheel.open"), true, p,
+                        () -> { if (this.minecraft != null) this.minecraft.gui.setScreen(new WheelScreen(true)); });
+                button(g, mx, my, x + 12 + Math.min(130, tw) + 6, ry + 62, 60, 22, tr("wheel.log"), false, p, () -> runCommand("wheel history"));
+            }
+            case 1 -> {
+                Theme.round(g, x, ry, x + w, ry + 112, Theme.alpha(Theme.CARD, p));
+                g.fill(x + 8, ry + 10, x + 11, ry + 102, Theme.alpha(0xFF45C9E8, p));
+                text(g, tr("lotto.title"), x + 20, ry + 10, Theme.TEXT, p);
+                if (isAdmin()) button(g, mx, my, x + w - 84, ry + 6, 76, 16, tr("lotto.draw"), false, p, () -> runCommand("lotto draw"));
+                text(g, fit(tr("lotto.l1"), w - 30), x + 20, ry + 24, Theme.MUTED, p);
+                text(g, fit(tr("lotto.l2"), w - 30), x + 20, ry + 35, Theme.MUTED, p);
+                int hw2 = (w - 20 - 8 - 6) / 2;
+                int by = ry + 50;
+                button(g, mx, my, x + 20, by, hw2, 18, tr("lotto.jackpot"), false, p, () -> runCommand("lotto info"));
+                button(g, mx, my, x + 26 + hw2, by, hw2, 18, tr("lotto.random"), true, p, () -> runCommand("lotto buy"));
+                int by2 = by + 24;
+                if (lottoNumberBox != null) {
+                    lottoNumberText = lottoNumberBox.getValue();
+                    Theme.round(g, x + 20, by2, x + 62, by2 + 18, Theme.alpha(Theme.HOVER, p));
+                    lottoNumberBox.setX(x + 26); lottoNumberBox.setY(by2 + 1); lottoNumberBox.setWidth(32);
+                    lottoNumberBox.extractRenderState(g, mx, my, 0);
+                    button(g, mx, my, x + 68, by2, w - 68 - 8, 18, tr("lotto.buy_number"), false, p, () -> {
+                        try { int chosen = Integer.parseInt(lottoNumberBox.getValue().trim()); if (chosen >= 1 && chosen <= 49) runCommand("lotto buy " + chosen); }
+                        catch (NumberFormatException ignored) { /* ungueltige Zahl */ }
+                    });
+                }
+                text(g, fit(tr("lotto.hint"), w - 30), x + 20, ry + 98, Theme.MUTED, p);
+            }
+            default -> {
+                Theme.round(g, x, ry, x + w, ry + 86, Theme.alpha(Theme.CARD, p));
+                g.fill(x + 8, ry + 10, x + 11, ry + 76, Theme.alpha(Theme.accent(), p));
+                text(g, tr("mini.title"), x + 20, ry + 10, Theme.TEXT, p);
+                text(g, fit(tr("mini.l1"), w - 30), x + 20, ry + 26, Theme.MUTED, p);
+                text(g, fit(tr("mini.l2"), w - 30), x + 20, ry + 38, Theme.MUTED, p);
+                button(g, mx, my, x + 20, ry + 56, Math.min(150, w - 40), 22, tr("mini.play"), true, p,
+                        () -> { if (this.minecraft != null) this.minecraft.gui.setScreen(new MiniGameScreen()); });
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ Einstellungen
+
+    private void renderSettings(GuiGraphicsExtractor g, int mx, int my, int x, int y, int w, float p) {
+        long now = System.currentTimeMillis();
+        int accent = Theme.accent();
+
+        // Scoreboard
+        int ch = 76;
+        Theme.round(g, x, y, x + w, y + ch, Theme.alpha(Theme.CARD, p));
+        text(g, tr("set.scoreboard"), x + 12, y + 8, Theme.TEXT, p);
+        // Mini-Monitor mit 4 klickbaren Ecken
+        int mx0 = x + 12, my0 = y + 24, mw = 78, mh = 46;
+        Theme.round(g, mx0, my0, mx0 + mw, my0 + mh, Theme.alpha(Theme.BG, p));
+        for (int c = 0; c < 4; c++) {
+            int cxp = (c == 0 || c == 2) ? mx0 + 3 : mx0 + mw - 3 - 18;
+            int cyp = (c <= 1) ? my0 + 3 : my0 + mh - 3 - 12;
+            boolean sel = ClientSettings.scoreboardCorner == c;
+            boolean hv = inside(mx, my, cxp, cyp, 18, 12);
+            int col = sel ? accent : (hv ? 0xFF4A5066 : Theme.HOVER);
+            int cc = c;
+            Theme.round(g, cxp, cyp, cxp + 18, cyp + 12, Theme.alpha(col, p));
+            buttons.add(new Btn(cxp, cyp, 18, 12, () -> { ClientSettings.scoreboardCorner = cc; ClientSettings.save(this.minecraft); }));
+        }
+        text(g, ClientSettings.CORNER_NAMES[ClientSettings.scoreboardCorner], mx0 + mw + 8, y + 28, Theme.MUTED, p);
+        boolean on = ClientSettings.scoreboard;
+        button(g, mx, my, mx0 + mw + 8, y + 44, 70, 18, tr(on ? "set.on" : "set.off"), on, p,
+                () -> { ClientSettings.scoreboard = !ClientSettings.scoreboard; ClientSettings.save(this.minecraft); });
+        // Vorschau, falls Platz ist
+        int prevX = x + w - EconomyHud.width() - 10;
+        if (prevX > mx0 + mw + 8 + 78 + 6 && p > 0.3f) {
+            EconomyHud.draw(g, this.minecraft, prevX, y + 10, now);
+        }
+
+        // Menuefarbe
+        int cy2 = y + ch + 6;
+        Theme.round(g, x, cy2, x + w, cy2 + 54, Theme.alpha(Theme.CARD, p));
+        text(g, tr("set.color"), x + 12, cy2 + 8, Theme.TEXT, p);
+        textRight(g, ClientSettings.COLOR_NAMES[ClientSettings.menuColor], x + w - 12, cy2 + 8, accent, p);
+        int sw = Math.max(16, Math.min(26, (w - 24 - 7 * 5) / 8));
+        for (int i = 0; i < ClientSettings.COLORS.length; i++) {
+            int sx = x + 12 + i * (sw + 5), sy2 = cy2 + 26;
+            boolean sel = ClientSettings.menuColor == i;
+            boolean hv = inside(mx, my, sx, sy2, sw, sw);
+            if (sel || hv) Theme.round(g, sx - 2, sy2 - 2, sx + sw + 2, sy2 + sw + 2, Theme.alpha(0xFFFFFFFF, (sel ? 0.9f : 0.4f) * p));
+            Theme.round(g, sx, sy2, sx + sw, sy2 + sw, Theme.alpha(ClientSettings.COLORS[i], p));
+            int ci = i;
+            buttons.add(new Btn(sx, sy2, sw, sw, () -> { ClientSettings.menuColor = ci; ClientSettings.save(this.minecraft); }));
+        }
+
+        // Hinweise (kurz)
+        int cy3 = cy2 + 60;
+        if (cy3 + 38 > H - 6) return;
+        Theme.round(g, x, cy3, x + w, cy3 + 38, Theme.alpha(Theme.CARD, p));
+        text(g, tr("set.keys"), x + 12, cy3 + 8, Theme.MUTED, p);
+        text(g, fit(tr("set.keys2"), w - 24), x + 12, cy3 + 22, Theme.MUTED, p);
     }
 
     // ------------------------------------------------------------------ Admin
@@ -998,11 +1329,20 @@ public class EconomyScreen extends Screen {
         }
         boolean owner = ClientEconomyState.rank >= 2;
         g.text(this.font, tr(owner ? "rank.owner" : "rank.admin"), x, y + 4,
-                Theme.alpha(owner ? GOLD : Theme.ORANGE, p), true);
-        button(g, mx, my, x + w - 86, y, 82, 16, tr("admin.announce"), true, p, () -> startCompose(2, null));
-        button(g, mx, my, x + w - 158, y, 68, 16, "Backup", false, p, () -> runCommand("bsbsecurity backup"));
-        button(g, mx, my, x + w - 230, y, 68, 16, "Wartung +", false, p, () -> runCommand("bsbsecurity maintenance on"));
-        button(g, mx, my, x + w - 302, y, 68, 16, "Wartung −", false, p, () -> runCommand("bsbsecurity maintenance off"));
+                Theme.alpha(owner ? GOLD : Theme.accent(), p), true);
+
+        // Aktionsleiste (vier gleich breite Knoepfe, nichts ueberlappt)
+        int top0 = y + 18;
+        int bw = (w - 3 * 4) / 4;
+        button(g, mx, my, x, top0, bw, 16, tr("admin.announce"), true, p, () -> startCompose(2, null));
+        button(g, mx, my, x + (bw + 4), top0, bw, 16, "Backup", false, p, () -> runCommand("bsbsecurity backup"));
+        button(g, mx, my, x + 2 * (bw + 4), top0, bw, 16, tr("admin.maint_on"), false, p, () -> runCommand("bsbsecurity maintenance on"));
+        button(g, mx, my, x + 3 * (bw + 4), top0, bw, 16, tr("admin.maint_off"), false, p, () -> runCommand("bsbsecurity maintenance off"));
+        int ry = top0 + 22;
+        if (ClientEconomyState.spectating) {
+            button(g, mx, my, x, ry, w, 18, tr("admin.spectate_end"), true, p, () -> ClientPlayNetworking.send(Packets.SpectateExit.INSTANCE));
+            ry += 24;
+        }
 
         List<Packets.PlayerEntry> list = new ArrayList<>();
         if (this.minecraft.player != null) {
@@ -1011,56 +1351,73 @@ public class EconomyScreen extends Screen {
         }
         list.addAll(otherPlayers());
 
-        int[] r = pageRange(list.size());
-        int ry = y + 24;
+        int rows = Math.max(2, socRows - (ClientEconomyState.spectating ? 1 : 0) - 1);
+        int pages = Math.max(1, (list.size() + rows - 1) / rows);
+        if (socPage >= pages) socPage = pages - 1;
+        int from = socPage * rows, to = Math.min(list.size(), from + rows);
         int yy = ry;
-        for (int i = r[0]; i < r[1]; i++) {
+        boolean narrow = w < 300;
+        int btnTotal = narrow ? (28 + 3 + 28 + 3 + 26 + (owner ? 3 + 40 : 0)) : (40 + 4 + 32 + 4 + 32 + 4 + 32 + (owner ? 4 + 54 : 0));
+        for (int i = from; i < to; i++) {
             Packets.PlayerEntry e = list.get(i);
+            float rp = rowP(i - from, p);
             boolean isOwner = BSBEconomy.OWNER_UUID.equals(e.id());
             boolean isAdm = isOwner || isAdminId(e.id());
-            card(g, x, yy, w, p);
+            boolean self = this.minecraft.player != null && e.id().equals(this.minecraft.player.getUUID());
+            card(g, x, yy, w, rp);
             String label = e.name() + (isOwner ? " (" + tr("rank.owner") + ")" : isAdm ? " (" + tr("rank.admin") + ")" : "");
-            text(g, fit(label, w - 176), x + 10, yy + 7, isOwner ? GOLD : (isAdm ? Theme.ORANGE : Theme.TEXT), p);
-            button(g, mx, my, x + w - 160, yy + 3, 34, 16, "+10k", true, p,
-                    () -> ClientPlayNetworking.send(new Packets.AdminMoney(e.id(), 10_000L)));
-            button(g, mx, my, x + w - 122, yy + 3, 30, 16, "+1k", true, p,
-                    () -> ClientPlayNetworking.send(new Packets.AdminMoney(e.id(), 1_000L)));
-            button(g, mx, my, x + w - 90, yy + 3, 30, 16, "-1k", false, p,
-                    () -> ClientPlayNetworking.send(new Packets.AdminMoney(e.id(), -1_000L)));
-            if (owner && !isOwner) {
-                button(g, mx, my, x + w - 56, yy + 3, 52, 16, tr(isAdm ? "admin.role_remove" : "admin.role_add"),
-                        false, p, () -> ClientPlayNetworking.send(new Packets.AdminRole(e.id(), !isAdm)));
-            }
-            if (owner && !isOwner) {
-                button(g, mx, my, x + w - 220, yy + 3, 54, 16, "TP + S", false, p,
-                        () -> runCommand("bsbadmin tp " + e.name()));
+            text(g, fit(label, Math.max(24, w - btnTotal - 20)), x + 8, yy + 7, isOwner ? GOLD : (isAdm ? Theme.accent() : Theme.TEXT), rp);
+            int bx = x + w - btnTotal - 6;
+            if (narrow) {
+                button(g, mx, my, bx, yy + 3, 28, 16, "+1k", true, rp, () -> ClientPlayNetworking.send(new Packets.AdminMoney(e.id(), 1_000L)));
+                button(g, mx, my, bx + 31, yy + 3, 28, 16, "-1k", false, rp, () -> ClientPlayNetworking.send(new Packets.AdminMoney(e.id(), -1_000L)));
+                buttonEx(g, mx, my, bx + 62, yy + 3, 26, 16, "TP", false, !self, rp, () -> {
+                    ClientPlayNetworking.send(new Packets.AdminTeleport(e.id()));
+                    this.onClose();
+                });
+                if (owner) buttonEx(g, mx, my, bx + 91, yy + 3, 40, 16, tr(isAdm ? "admin.role_remove" : "admin.role_add"),
+                        false, !isOwner, rp, () -> ClientPlayNetworking.send(new Packets.AdminRole(e.id(), !isAdm)));
+            } else {
+                button(g, mx, my, bx, yy + 3, 40, 16, "+10k", true, rp,
+                        () -> ClientPlayNetworking.send(new Packets.AdminMoney(e.id(), 10_000L)));
+                button(g, mx, my, bx + 44, yy + 3, 32, 16, "+1k", true, rp,
+                        () -> ClientPlayNetworking.send(new Packets.AdminMoney(e.id(), 1_000L)));
+                button(g, mx, my, bx + 80, yy + 3, 32, 16, "-1k", false, rp,
+                        () -> ClientPlayNetworking.send(new Packets.AdminMoney(e.id(), -1_000L)));
+                buttonEx(g, mx, my, bx + 116, yy + 3, 32, 16, "TP", false, !self, rp, () -> {
+                    ClientPlayNetworking.send(new Packets.AdminTeleport(e.id()));
+                    this.onClose();
+                });
+                if (owner) {
+                    buttonEx(g, mx, my, bx + 152, yy + 3, 54, 16, tr(isAdm ? "admin.role_remove" : "admin.role_add"),
+                            false, !isOwner, rp, () -> ClientPlayNetworking.send(new Packets.AdminRole(e.id(), !isAdm)));
+                }
             }
             yy += 26;
         }
-        socPager(g, mx, my, x, w, ry, r[2], p);
+        if (pages > 1) {
+            renderPager(g, mx, my, x, w, ry + rows * 26 + 2, socPage, pages, p,
+                    () -> { if (socPage > 0) socPage--; }, () -> { if (socPage < pages - 1) socPage++; });
+        }
     }
 
     // ------------------------------------------------------------------ Eingaben
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        if (event.button() == 1) { // SDL3 / Minecraft 26.3: linke Maustaste = 1
-            if (this.minecraft != null && EconomyHud.contains(this.minecraft, event.x(), event.y())) {
-                draggingHud = true;
-                hudDragOffsetX = (int)event.x() - EconomyHud.x(this.minecraft);
-                hudDragOffsetY = (int)event.y() - EconomyHud.y(this.minecraft);
-                return true;
-            }
-            if (current == Tab.MARKET && this.minecraft != null && this.minecraft.player != null) {
-                int gx=left+SIDEBAR_W+14+10, gy=top+14+26+22;
-                for(int slot=0;slot<36;slot++) {
-                    int sx=gx+(slot%9)*21, sy=gy+(slot/9)*20;
-                    if(inside(event.x(),event.y(),sx,sy,19,18)) {
-                        var stack=this.minecraft.player.getInventory().getItem(slot);
-                        if(!stack.isEmpty() && stack.getComponentsPatch().isEmpty()) {
-                            selectedMarketItem=BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
-                            marketAmountText=Integer.toString(stack.getCount());
-                            if(marketAmountBox!=null) marketAmountBox.setValue(marketAmountText);
+        if (event.button() == 0 || event.button() == 1) { // je nach Version ist die linke Taste 0 oder 1
+            // Inventar-Raster im Anbieten-Bereich des Shops
+            if (current == Tab.SHOP && shopMode == ShopMode.OFFER && this.minecraft != null && this.minecraft.player != null) {
+                for (int slot = 0; slot < 36; slot++) {
+                    int row = slot / 9, col = slot % 9;
+                    int invSlot = row == 3 ? col : 9 + row * 9 + col;
+                    int sx = offerGridX + col * 21, sy = offerGridY + row * 18;
+                    if (inside(event.x(), event.y(), sx, sy, 19, 17)) {
+                        var stack = this.minecraft.player.getInventory().getItem(invSlot);
+                        if (!stack.isEmpty() && stack.getComponentsPatch().isEmpty()) {
+                            selectedMarketItem = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+                            marketAmountText = Integer.toString(stack.getCount());
+                            if (marketAmountBox != null) marketAmountBox.setValue(marketAmountText);
                         }
                         return true;
                     }
@@ -1072,33 +1429,14 @@ public class EconomyScreen extends Screen {
                     return true;
                 }
             }
-            Tab[] tabs = Tab.values();
-            for (int i = 0; i < tabs.length; i++) {
-                if (inside(event.x(), event.y(), tabX(), tabY(i), tabW(), TAB_H)) {
-                    Tab t = tabs[i];
-                    if (!(t.adminOnly && !isAdmin())) {
-                        selectTab(t);
-                    }
+            List<Tab> tabs = visibleTabs();
+            for (int i = 0; i < tabs.size(); i++) {
+                if (inside(event.x(), event.y(), tabX(), tabY(i), tabW(), tabH())) {
+                    selectTab(tabs.get(i));
                     return true;
                 }
             }
         }
         return super.mouseClicked(event, doubleClick);
     }
-
-    @Override
-    public boolean mouseDragged(MouseButtonEvent event, double deltaX, double deltaY) {
-        if (draggingHud && this.minecraft != null) {
-            EconomyHud.setPosition(this.minecraft, (int)event.x() - hudDragOffsetX, (int)event.y() - hudDragOffsetY);
-            return true;
-        }
-        return super.mouseDragged(event, deltaX, deltaY);
-    }
-
-    @Override
-    public boolean mouseReleased(MouseButtonEvent event) {
-        if (draggingHud) { draggingHud = false; if (this.minecraft != null) EconomyHud.savePosition(this.minecraft); return true; }
-        return super.mouseReleased(event);
-    }
-
 }

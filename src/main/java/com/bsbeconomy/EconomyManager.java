@@ -76,6 +76,7 @@ public final class EconomyManager {
         ProgressManager.sendProgress(server, player);
         SocialManager.sendSocial(server, player);
         MarketManager.send(player);
+        UltimateManager.sendHomes(server, player);
     }
 
     public static void pay(MinecraftServer server, ServerPlayer from, UUID targetId, long amount) {

@@ -43,7 +43,9 @@ public class BSBEconomyClient implements ClientModInitializer {
         });
 
         ClientPlayNetworking.registerGlobalReceiver(Packets.BalanceSync.TYPE, (payload, context) -> {
-            ClientEconomyState.balance = payload.balance();
+            // Waehrend das Glücksrad dreht, wird der neue Stand zurueckgehalten (kein Spoiler).
+            if (WheelScreen.busy()) ClientEconomyState.pendingBalance = payload.balance();
+            else ClientEconomyState.balance = payload.balance();
             ClientEconomyState.displayName = payload.displayName();
         });
 
@@ -71,6 +73,15 @@ public class BSBEconomyClient implements ClientModInitializer {
 
         ClientPlayNetworking.registerGlobalReceiver(Packets.Notify.TYPE, (payload, context) ->
                 EconomyNotifications.self(payload.title(), payload.message()));
+
+        ClientPlayNetworking.registerGlobalReceiver(Packets.HomeSync.TYPE, (payload, context) -> {
+            ClientEconomyState.homes = payload.homes();
+            ClientEconomyState.combatUntil = System.currentTimeMillis() + payload.combatSeconds() * 1000L;
+            ClientEconomyState.spectating = payload.spectating();
+        });
+
+        ClientPlayNetworking.registerGlobalReceiver(Packets.WheelResult.TYPE, (payload, context) ->
+                WheelScreen.onResult(payload));
     }
     private void registerSocial(KeyMapping.Category category) {
         TpaHud.accept = KeyMappingHelper.registerKeyMapping(new KeyMapping(

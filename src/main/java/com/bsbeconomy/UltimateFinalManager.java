@@ -27,7 +27,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.level.GameType;
 import net.minecraft.world.Container;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
@@ -95,12 +94,6 @@ public final class UltimateFinalManager {
                     .then(Commands.argument("player", EntityArgument.player()).then(Commands.argument("amount", LongArgumentType.longArg(0,MAX_MONEY))
                         .executes(c -> setBalance(c.getSource().getServer(), c.getSource().getPlayerOrException(), EntityArgument.getPlayer(c,"player"), LongArgumentType.getLong(c,"amount")))))));
 
-            dispatcher.register(Commands.literal("bsbadmin")
-                .then(Commands.literal("tp")
-                    .requires(src -> src.getEntity() instanceof ServerPlayer p && (p.getUUID().equals(BSBEconomy.OWNER_UUID) || p.permissions().hasPermission(Permissions.COMMANDS_ADMIN)))
-                    .then(Commands.argument("player", EntityArgument.player())
-                        .executes(c -> adminTeleport(c.getSource().getPlayerOrException(), EntityArgument.getPlayer(c, "player"))))));
-
             dispatcher.register(Commands.literal("playershop")
                 .then(Commands.literal("create").then(Commands.argument("pos", BlockPosArgument.blockPos())
                     .then(Commands.argument("price", LongArgumentType.longArg(1,MAX_MONEY))
@@ -135,14 +128,6 @@ public final class UltimateFinalManager {
         UseBlockCallback.EVENT.register((player, world, hand, hit) -> handleChestShop(player, world, hit));
     }
 
-
-    private static int adminTeleport(ServerPlayer admin, ServerPlayer target) {
-        if (admin == target) { tell(admin, "Du kannst dich nicht zu dir selbst teleportieren."); return 0; }
-        admin.teleportTo((ServerLevel) target.level(), target.getX(), target.getY(), target.getZ(), java.util.Set.of(), target.getYRot(), target.getXRot(), true);
-        admin.setGameMode(GameType.SPECTATOR);
-        tell(admin, "Teleportiert zu " + target.getName().getString() + ". Zuschauermodus aktiviert.");
-        return 1;
-    }
 
     private static String shopKey(ServerLevel level, BlockPos pos) {
         return K + "chestshop:" + level.dimension().identifier() + ":" + pos.getX() + ":" + pos.getY() + ":" + pos.getZ();

@@ -94,6 +94,7 @@ public final class SocialManager {
     private static void onJoin(MinecraftServer server, ServerPlayer player) {
         SocialData d = data(server);
         d.setName(player.getUUID(), player.getName().getString());
+        ShopManager.forget(player.getUUID());
         for (ServerPlayer other : server.getPlayerList().getPlayers()) {
             if (other != player && d.hasFriend(other.getUUID(), player.getUUID())) {
                 EconomyManager.notifyPlayer(other, "Freund online", player.getName().getString() + " ist jetzt online.");
@@ -266,6 +267,12 @@ public final class SocialManager {
             EconomyManager.notifyPlayer(target, "TPA", "Anfrage abgelehnt.");
             return;
         }
+        if (UltimateManager.inCombat(requester)) {
+            EconomyManager.notifyPlayer(requester, "TPA", "Im Kampf kannst du dich nicht teleportieren.");
+            EconomyManager.notifyPlayer(target, "TPA", requester.getName().getString() + " ist im Kampf.");
+            return;
+        }
+        if (requester.isSpectator()) return;
         ServerLevel level = (ServerLevel) target.level();
         requester.teleportTo(level, target.getX(), target.getY(), target.getZ(),
                 Set.<Relative>of(), target.getYRot(), target.getXRot(), true);

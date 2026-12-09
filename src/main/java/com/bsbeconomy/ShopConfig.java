@@ -26,6 +26,9 @@ public final class ShopConfig {
     public static final List<String> CATEGORIES = List.of("blocks", "ores", "food", "farm", "mobs");
 
     private static final long MAX_PRICE = 1_000_000_000L;
+    /** true = jedes Item und jeder Block ist automatisch im Shop kaeuflich (Preise nach Schaetzung). */
+    public static final boolean AUTO_ALL_ITEMS = true;
+    private static final String[] BLOCKED_WORDS = {};
     private static volatile Map<String, ShopItem> items = new LinkedHashMap<>();
 
     private static final String[][] DEFAULTS = {
@@ -85,11 +88,47 @@ public final class ShopConfig {
                 ShopItem item = parse(line);
                 if (item != null) loaded.put(item.id(), item);
             }
+            if (AUTO_ALL_ITEMS) addAllItems(loaded);
             items = loaded;
             BSBEconomy.LOGGER.info("Shop geladen: {} Items.", loaded.size());
         } catch (IOException e) {
             BSBEconomy.LOGGER.error("Konnte bsbeconomy_shop.txt nicht lesen/schreiben: {}", e.getMessage());
         }
+    }
+
+    private static boolean has(String id, String... words) {
+        for (String w : words) if (id.contains(w)) return true;
+        return false;
+    }
+
+    /** Fuegt alle fehlenden Items mit geschaetzten Preisen hinzu (Eintraege der Config haben Vorrang). */
+    private static void addAllItems(Map<String, ShopItem> target) {
+        int added = 0;
+        for (Identifier key : BuiltInRegistries.ITEM.keySet()) {
+            String full = key.toString();
+            if (target.containsKey(full)) continue;
+            String id = key.getPath();
+            if (id.equals("air") || has(id, BLOCKED_WORDS)) continue;
+            long buy;
+            String cat = "blocks";
+            if (has(id, "command_block", "barrier", "structure_block", "structure_void", "debug_stick", "jigsaw", "bedrock", "spawner", "spawn_egg", "knowledge_book", "test_block", "test_instance", "petrified", "reinforced_deepslate", "end_portal", "vault")) { buy = 250_000; cat = "mobs"; }
+            else if (has(id, "netherite")) { buy = 6000; cat = "ores"; }
+            else if (has(id, "nether_star", "beacon", "elytra", "totem", "dragon", "heart_of_the_sea", "enchanted_golden_apple", "trident")) { buy = 5000; cat = "mobs"; }
+            else if (has(id, "diamond")) { buy = 700; cat = "ores"; }
+            else if (has(id, "emerald")) { buy = 350; cat = "ores"; }
+            else if (has(id, "gold", "golden")) { buy = 140; cat = has(id, "apple", "carrot", "melon") ? "food" : "ores"; }
+            else if (has(id, "iron", "copper", "lapis", "redstone", "quartz", "amethyst")) { buy = 60; cat = "ores"; }
+            else if (has(id, "coal", "_ore", "raw_", "ingot", "nugget")) { buy = 30; cat = "ores"; }
+            else if (has(id, "beef", "pork", "chicken", "mutton", "rabbit", "cod", "salmon", "bread", "cookie", "cake", "pie", "stew", "soup", "apple", "melon", "berries", "carrot", "potato", "beetroot", "honey", "kelp", "fish", "steak", "chop")) { buy = 25; cat = "food"; }
+            else if (has(id, "seeds", "wheat", "sapling", "sugar_cane", "pumpkin", "cactus", "bamboo", "cocoa", "mushroom", "flower", "tulip", "orchid", "bonemeal", "bone_meal", "hay")) { buy = 12; cat = "farm"; }
+            else if (has(id, "string", "bone", "leather", "gunpowder", "slime", "blaze", "ender", "ghast", "rotten", "spider", "feather", "ink", "prismarine_shard", "phantom", "shulker", "scute", "rabbit_hide", "egg")) { buy = 35; cat = "mobs"; }
+            else if (has(id, "sword", "pickaxe", "axe", "shovel", "hoe", "helmet", "chestplate", "leggings", "boots", "shield", "bow", "crossbow", "elytra", "armor")) { buy = 120; }
+            else buy = 15;
+            if (buy > MAX_PRICE) buy = MAX_PRICE;
+            target.put(full, new ShopItem(full, buy, Math.max(1L, buy / 4), cat));
+            added++;
+        }
+        BSBEconomy.LOGGER.info("Shop: {} weitere Items automatisch hinzugefuegt (alle Items kaeuflich).", added);
     }
 
     private static ShopItem parse(String line) {

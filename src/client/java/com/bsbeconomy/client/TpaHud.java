@@ -8,10 +8,11 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.network.chat.Component;
 
-/** TPA-Popup unten links im HUD. Annehmen/Ablehnen ueber Tasten (Standard Y / N). */
+/** TPA-Popup unten rechts im HUD. Annehmen/Ablehnen ueber Tasten (Standard Y / N). */
 public final class TpaHud {
     private TpaHud() {}
 
+    public static final int HEIGHT = 50;
     static KeyMapping accept;
     static KeyMapping deny;
 
@@ -46,25 +47,32 @@ public final class TpaHud {
             return;
         }
 
-        float t = Math.min(1f, (now - ClientEconomyState.tpaShown) / 250f);
-        float ease = 1f - (1f - t) * (1f - t);
-        int w = 180, h = 46;
-        int x = 8 - (int) ((1f - ease) * (w + 8));
-        int y = mc.getWindow().getGuiScaledHeight() - h - 8;
+        float t = Math.min(1f, (now - ClientEconomyState.tpaShown) / 300f);
+        float ease = 1f - (1f - t) * (1f - t) * (1f - t);
+        int w = 206, h = HEIGHT;
+        int sw = mc.getWindow().getGuiScaledWidth(), sh = mc.getWindow().getGuiScaledHeight();
+        int x = sw - w - 8 + (int) ((1f - ease) * (w + 14));
+        int y = sh - h - 8;
+        int accent = Theme.accent();
 
-        Theme.round(g, x, y, x + w, y + h, Theme.alpha(Theme.BG, 0.95f));
-        g.fill(x + 6, y + 6, x + 8, y + h - 6, Theme.ORANGE);
-        g.text(mc.font, tr("tpa.title"), x + 14, y + 6, Theme.ORANGE, true);
-        g.text(mc.font, tr("tpa.wants", ClientEconomyState.tpaName), x + 14, y + 18, Theme.TEXT, false);
+        Theme.round(g, x, y, x + w, y + h, Theme.alpha(Theme.BG, 0.96f));
+        g.fill(x + 1, y + 6, x + 3, y + h - 6, accent);
+        g.text(mc.font, tr("tpa.title"), x + 10, y + 6, accent, true);
+        String wants = tr("tpa.wants", ClientEconomyState.tpaName);
+        while (wants.length() > 1 && mc.font.width(wants) > w - 20) wants = wants.substring(0, wants.length() - 1);
+        g.text(mc.font, wants, x + 10, y + 18, Theme.TEXT, false);
 
         String yes = accept == null ? "Y" : accept.getTranslatedKeyMessage().getString();
         String no = deny == null ? "N" : deny.getTranslatedKeyMessage().getString();
-        g.text(mc.font, "[" + yes + "] " + tr("tpa.accept"), x + 14, y + 31, Theme.GREEN, false);
-        g.text(mc.font, "[" + no + "] " + tr("tpa.deny"), x + 94, y + 31, Theme.HEALTH, false);
+        // Blinkender Rand-Akzent, damit die Anfrage auffaellt
+        float blink = 0.6f + 0.4f * (float) Math.sin(now / 260.0);
+        g.text(mc.font, "[" + yes + "] " + tr("tpa.accept"), x + 10, y + 31, Theme.alpha(Theme.GREEN, blink), true);
+        String denyLabel = "[" + no + "] " + tr("tpa.deny");
+        g.text(mc.font, denyLabel, x + w - 10 - mc.font.width(denyLabel), y + 31, Theme.HEALTH, true);
 
         // Restzeit als Balken am unteren Rand
         float left = (ClientEconomyState.tpaExpires - now) / (float) Math.max(1L, ClientEconomyState.tpaTtl);
         int bw = (int) ((w - 16) * Math.max(0f, Math.min(1f, left)));
-        g.fill(x + 8, y + h - 4, x + 8 + bw, y + h - 2, Theme.ORANGE);
+        g.fill(x + 8, y + h - 5, x + 8 + bw, y + h - 3, accent);
     }
 }

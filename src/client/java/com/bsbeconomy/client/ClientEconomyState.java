@@ -35,6 +35,18 @@ public final class ClientEconomyState {
     public static volatile long tpaExpires = 0L;
     public static volatile long tpaTtl = 60_000L;
 
+    // Homes / Kampf / Zuschauer
+    public static volatile List<Packets.HomeEntry> homes = List.of();
+    public static volatile long combatUntil = 0L;
+    public static volatile boolean spectating = false;
+
+    // Kontostand-Anzeige: waehrend der Glücksrad-Animation wird der neue Stand zurueckgehalten.
+    public static volatile long pendingBalance = -1L;
+
+    public static int combatLeftSeconds() {
+        return (int) Math.max(0L, (combatUntil - System.currentTimeMillis() + 999L) / 1000L);
+    }
+
     public static void addInbox(String line) {
         List<String> next = new java.util.ArrayList<>();
         next.add(line);

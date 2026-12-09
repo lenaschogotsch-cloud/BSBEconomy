@@ -17,7 +17,17 @@ public final class ShopManager {
     private static final int MAX_BUY = 64;
     private static final int MAIN_SLOTS = 36;
 
+    private static final java.util.Map<java.util.UUID, Long> SHOP_SENT = new java.util.HashMap<>();
+
+    /** Beim Beitritt vergessen, damit der Spieler die Liste sicher neu bekommt. */
+    public static void forget(java.util.UUID id) { SHOP_SENT.remove(id); }
+
     public static void sendShop(ServerPlayer player) {
+        // Die Liste ist gross (alle Items): hoechstens alle 60 Sekunden neu senden.
+        long now = System.currentTimeMillis();
+        Long last = SHOP_SENT.get(player.getUUID());
+        if (last != null && now - last < 60_000L) return;
+        SHOP_SENT.put(player.getUUID(), now);
         List<Packets.ShopEntry> list = new ArrayList<>();
         for (ShopConfig.ShopItem s : ShopConfig.all()) {
             list.add(new Packets.ShopEntry(s.id(), s.buy(), s.sell(), s.category()));

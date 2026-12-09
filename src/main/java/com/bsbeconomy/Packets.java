@@ -410,6 +410,102 @@ public final class Packets {
         }
     }
 
+    // ---- Homes / Gluecksrad / Admin-Teleport / Minispiel
+
+    public record HomeEntry(String name, int color, int x, int y, int z, String dim) {
+        public static final StreamCodec<RegistryFriendlyByteBuf, HomeEntry> CODEC = StreamCodec.composite(
+                ByteBufCodecs.STRING_UTF8, HomeEntry::name,
+                ByteBufCodecs.VAR_INT, HomeEntry::color,
+                ByteBufCodecs.VAR_INT, HomeEntry::x,
+                ByteBufCodecs.VAR_INT, HomeEntry::y,
+                ByteBufCodecs.VAR_INT, HomeEntry::z,
+                ByteBufCodecs.STRING_UTF8, HomeEntry::dim,
+                HomeEntry::new);
+    }
+
+    public record HomeSync(List<HomeEntry> homes, int combatSeconds, boolean spectating) implements CustomPacketPayload {
+        public static final Type<HomeSync> TYPE = new Type<>(BSBEconomy.id("home_sync"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, HomeSync> CODEC = StreamCodec.composite(
+                HomeEntry.CODEC.apply(ByteBufCodecs.list()), HomeSync::homes,
+                ByteBufCodecs.VAR_INT, HomeSync::combatSeconds,
+                ByteBufCodecs.BOOL, HomeSync::spectating,
+                HomeSync::new);
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    /** segment = -1: kein Dreh moeglich (schon benutzt). */
+    public record WheelResult(int segment, long prize, boolean jackpot) implements CustomPacketPayload {
+        public static final Type<WheelResult> TYPE = new Type<>(BSBEconomy.id("wheel_result"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, WheelResult> CODEC = StreamCodec.composite(
+                ByteBufCodecs.VAR_INT, WheelResult::segment,
+                ByteBufCodecs.VAR_LONG, WheelResult::prize,
+                ByteBufCodecs.BOOL, WheelResult::jackpot,
+                WheelResult::new);
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    public record WheelSpin() implements CustomPacketPayload {
+        public static final WheelSpin INSTANCE = new WheelSpin();
+        public static final Type<WheelSpin> TYPE = new Type<>(BSBEconomy.id("wheel_spin"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, WheelSpin> CODEC = StreamCodec.unit(INSTANCE);
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    /** name leer = Server waehlt automatisch einen freien Namen (haus1, haus2, ...). */
+    public record HomeSave(String name) implements CustomPacketPayload {
+        public static final Type<HomeSave> TYPE = new Type<>(BSBEconomy.id("home_save"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, HomeSave> CODEC = StreamCodec.composite(
+                ByteBufCodecs.STRING_UTF8, HomeSave::name, HomeSave::new);
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    public record HomeTeleport(String name) implements CustomPacketPayload {
+        public static final Type<HomeTeleport> TYPE = new Type<>(BSBEconomy.id("home_teleport"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, HomeTeleport> CODEC = StreamCodec.composite(
+                ByteBufCodecs.STRING_UTF8, HomeTeleport::name, HomeTeleport::new);
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    public record HomeDelete(String name) implements CustomPacketPayload {
+        public static final Type<HomeDelete> TYPE = new Type<>(BSBEconomy.id("home_delete"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, HomeDelete> CODEC = StreamCodec.composite(
+                ByteBufCodecs.STRING_UTF8, HomeDelete::name, HomeDelete::new);
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    public record HomeColor(String name, int color) implements CustomPacketPayload {
+        public static final Type<HomeColor> TYPE = new Type<>(BSBEconomy.id("home_color"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, HomeColor> CODEC = StreamCodec.composite(
+                ByteBufCodecs.STRING_UTF8, HomeColor::name,
+                ByteBufCodecs.VAR_INT, HomeColor::color,
+                HomeColor::new);
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    /** Nur Admin/Owner: ohne Anfrage zum Spieler teleportieren und in den Zuschauermodus wechseln. */
+    public record AdminTeleport(UUID target) implements CustomPacketPayload {
+        public static final Type<AdminTeleport> TYPE = new Type<>(BSBEconomy.id("admin_teleport"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, AdminTeleport> CODEC = StreamCodec.composite(
+                UUIDUtil.STREAM_CODEC, AdminTeleport::target, AdminTeleport::new);
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    public record SpectateExit() implements CustomPacketPayload {
+        public static final SpectateExit INSTANCE = new SpectateExit();
+        public static final Type<SpectateExit> TYPE = new Type<>(BSBEconomy.id("spectate_exit"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, SpectateExit> CODEC = StreamCodec.unit(INSTANCE);
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    public record MiniGameScore(int game, int score) implements CustomPacketPayload {
+        public static final Type<MiniGameScore> TYPE = new Type<>(BSBEconomy.id("minigame_score"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, MiniGameScore> CODEC = StreamCodec.composite(
+                ByteBufCodecs.VAR_INT, MiniGameScore::game,
+                ByteBufCodecs.VAR_INT, MiniGameScore::score,
+                MiniGameScore::new);
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
     public static void registerTypes() {
         PayloadTypeRegistry.clientboundPlay().register(BalanceSync.TYPE, BalanceSync.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(PlayerList.TYPE, PlayerList.CODEC);
@@ -442,5 +538,15 @@ public final class Packets {
         PayloadTypeRegistry.serverboundPlay().register(AdminMoney.TYPE, AdminMoney.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(AdminRole.TYPE, AdminRole.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(AdminAnnounce.TYPE, AdminAnnounce.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(HomeSync.TYPE, HomeSync.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(WheelResult.TYPE, WheelResult.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(WheelSpin.TYPE, WheelSpin.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(HomeSave.TYPE, HomeSave.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(HomeTeleport.TYPE, HomeTeleport.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(HomeDelete.TYPE, HomeDelete.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(HomeColor.TYPE, HomeColor.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(AdminTeleport.TYPE, AdminTeleport.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(SpectateExit.TYPE, SpectateExit.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(MiniGameScore.TYPE, MiniGameScore.CODEC);
     }
 }
