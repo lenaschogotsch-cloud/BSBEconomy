@@ -3,29 +3,33 @@ name: Gradle Build, CurseForge Upload & Discord
 on:
   push:
     branches: [ "main" ]
+    paths:
+      - 'src/**'
+      - 'build.gradle'
+      - 'gradle.properties'
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      # 1. Code herunterladen
+      # 1. Download code
       - name: Checkout Code
         uses: actions/checkout@v5
 
-      # 2. Java 25 einrichten
+      # 2. Set up Java 25
       - name: Set up JDK 25
         uses: actions/setup-java@v5
         with:
           java-version: '25'
           distribution: 'temurin'
 
-      # 3. Projekt mit Gradle kompilieren
-      - name: Build mit Gradle
+      # 3. Compile project with Gradle
+      - name: Build with Gradle
         run: gradle build
 
-      # 4. Mod-JAR finden (ohne plain/sources) & für Discord zippen
-      - name: JAR finden und zippen
+      # 4. Find Mod-JAR (excluding plain/sources) & zip for Discord
+      - name: Find and zip JAR
         id: zip_step
         run: |
           JAR_FILE=$(find build/libs -name "*.jar" ! -name "*-plain.jar" ! -name "*-sources.jar" | head -n 1)
@@ -36,8 +40,8 @@ jobs:
           echo "jar_path=$JAR_FILE" >> $GITHUB_OUTPUT
           echo "zip_name=$ZIP_NAME" >> $GITHUB_OUTPUT
 
-      # 5. Automatischer Release-Upload auf CurseForge mit Fabric API
-      - name: Auf CurseForge veröffentlichen
+      # 5. Automatic release upload to CurseForge with Fabric API
+      - name: Publish to CurseForge
         if: success()
         uses: Kir-Antipov/mc-publish@v3.3
         with:
@@ -50,8 +54,8 @@ jobs:
             fabric-api
           changelog-file: CHANGELOG-V5.md
 
-      # 6a. Bei Erfolg: ZIP + Info in den Discord-Kanal senden
-      - name: Erfolg an Discord senden
+      # 6a. On success: Send ZIP + info to Discord channel
+      - name: Send success notification to Discord
         if: success()
         env:
           WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK }}
@@ -59,11 +63,11 @@ jobs:
           ZIP_NAME: ${{ steps.zip_step.outputs.zip_name }}
         run: |
           curl -X POST "$WEBHOOK_URL" \
-            -F "payload_json={\"content\": \"🚀 **Neuer Build fertig & auf CurseForge hochgeladen!**\n**Datei:** \`$ZIP_NAME\`\n**Änderung:** $COMMIT_MSG\"}" \
+            -F "payload_json={\"content\": \"🚀 **New build ready & uploaded to CurseForge!**\n**File:** \`$ZIP_NAME\`\n**Changes:** $COMMIT_MSG\"}" \
             -F "file=@$ZIP_NAME"
 
-      # 6b. Bei Fehler: Warnung inkl. Direktlink zum Log senden
-      - name: Fehler an Discord senden
+      # 6b. On failure: Send warning + direct log link to Discord error channel
+      - name: Send failure notification to Discord
         if: failure()
         env:
           ERROR_WEBHOOK: ${{ secrets.DISCORD_ERROR_WEBHOOK }}
@@ -72,4 +76,4 @@ jobs:
         run: |
           curl -X POST "$ERROR_WEBHOOK" \
             -H "Content-Type: application/json" \
-            -d "{\"content\": \"❌ **Build oder Upload fehlgeschlagen!**\n**Änderung:** $COMMIT_MSG\n**Logs & Neustart:** $RUN_URL\"}"
+            -d "{\"content\": \"❌ **Build or upload failed!**\n**Changes:** $COMMIT_MSG\n**Logs & Restart:** $RUN_URL\"}"
