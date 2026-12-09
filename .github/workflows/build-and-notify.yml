@@ -1,0 +1,62 @@
+name: Gradle Build und Discord Upload
+
+on:
+  push:
+    branches: [ "main" ] # Falls dein Hauptbranch "master" heißt, hier anpassen
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1. Code herunterladen
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      # 2. Java 25 einrichten
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+
+      # 3. Projekt mit Gradle kompilieren
+      - name: Build mit Gradle
+        run: |
+          chmod +x gradlew
+          ./gradlew build
+
+      # 4. Dynamischer Name aus JAR-Name (inkl. Version) + aktuellem Datum
+      - name: JAR mit dynamischem Namen zippen
+        id: zip_step
+        run: |
+          JAR_FILE=$(find build/libs -name "*.jar" ! -name "*-plain.jar" | head -n 1)
+          BASE_NAME=$(basename "$JAR_FILE" .jar)
+          DATE=$(date +'%Y-%m-%d_%H-%M')
+          ZIP_NAME="${BASE_NAME}_${DATE}.zip"
+          zip -j "$ZIP_NAME" "$JAR_FILE"
+          echo "zip_name=$ZIP_NAME" >> $GITHUB_OUTPUT
+
+      # 5a. Bei Erfolg: ZIP + Info in den Hauptkanal senden
+      - name: Erfolg an Discord senden
+        if: success()
+        env:
+          WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+          ZIP_NAME: ${{ steps.zip_step.outputs.zip_name }}
+        run: |
+          curl -X POST "$WEBHOOK_URL" \
+            -F "payload_json={\"content\": \"🚀 **Neuer Build fertig!**\n**Datei:** \`$ZIP_NAME\`\n**Änderung:** $COMMIT_MSG\"}" \
+            -F "file=@$ZIP_NAME"
+
+      # 5b. Bei Fehler: Warnung inkl. Direktlink zum Log in den Fehler-Kanal senden
+      - name: Fehler an Discord senden
+        if: failure()
+        env:
+          ERROR_WEBHOOK: ${{ secrets.DISCORD_ERROR_WEBHOOK }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          curl -X POST "$ERROR_WEBHOOK" \
+            -H "Content-Type: application/json" \
+            -d "{\"content\": \"❌ **Build fehlgeschlagen!**\n**Änderung:** $COMMIT_MSG\n**Logs & Neustart:** $RUN_URL\"}"
