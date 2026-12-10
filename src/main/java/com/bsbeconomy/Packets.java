@@ -5,6 +5,8 @@ import java.util.UUID;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.ComponentSerialization;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -152,11 +154,11 @@ public final class Packets {
         }
     }
 
-    public record Notify(String title, String message) implements CustomPacketPayload {
+    public record Notify(Component title, Component message) implements CustomPacketPayload {
         public static final Type<Notify> TYPE = new Type<>(BSBEconomy.id("notify"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Notify> CODEC = StreamCodec.composite(
-                ByteBufCodecs.STRING_UTF8, Notify::title,
-                ByteBufCodecs.STRING_UTF8, Notify::message,
+                ComponentSerialization.TRUSTED_STREAM_CODEC, Notify::title,
+                ComponentSerialization.TRUSTED_STREAM_CODEC, Notify::message,
                 Notify::new);
 
         @Override
@@ -506,6 +508,70 @@ public final class Packets {
         @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
+    // ---- Live-Karte: Positionen, Sichtbarkeit, Terrain-Kacheln
+
+    public record MapPlayerEntry(UUID id, String name, double x, double y, double z, float yaw, String dim) {
+        public static final StreamCodec<RegistryFriendlyByteBuf, MapPlayerEntry> CODEC = StreamCodec.composite(
+                UUIDUtil.STREAM_CODEC, MapPlayerEntry::id,
+                ByteBufCodecs.STRING_UTF8, MapPlayerEntry::name,
+                ByteBufCodecs.DOUBLE, MapPlayerEntry::x,
+                ByteBufCodecs.DOUBLE, MapPlayerEntry::y,
+                ByteBufCodecs.DOUBLE, MapPlayerEntry::z,
+                ByteBufCodecs.FLOAT, MapPlayerEntry::yaw,
+                ByteBufCodecs.STRING_UTF8, MapPlayerEntry::dim,
+                MapPlayerEntry::new);
+    }
+
+    public record MapSync(boolean selfVisible, List<MapPlayerEntry> players) implements CustomPacketPayload {
+        public static final Type<MapSync> TYPE = new Type<>(BSBEconomy.id("map_sync"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, MapSync> CODEC = StreamCodec.composite(
+                ByteBufCodecs.BOOL, MapSync::selfVisible,
+                MapPlayerEntry.CODEC.apply(ByteBufCodecs.list()), MapSync::players,
+                MapSync::new);
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    public record MapRequest() implements CustomPacketPayload {
+        public static final MapRequest INSTANCE = new MapRequest();
+        public static final Type<MapRequest> TYPE = new Type<>(BSBEconomy.id("map_request"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, MapRequest> CODEC = StreamCodec.unit(INSTANCE);
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    public record MapVisibilitySet(boolean visible) implements CustomPacketPayload {
+        public static final Type<MapVisibilitySet> TYPE = new Type<>(BSBEconomy.id("map_visibility_set"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, MapVisibilitySet> CODEC = StreamCodec.composite(
+                ByteBufCodecs.BOOL, MapVisibilitySet::visible,
+                MapVisibilitySet::new);
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    public record MapChunkTile(int cx, int cz, byte[] data) {
+        public static final StreamCodec<RegistryFriendlyByteBuf, MapChunkTile> CODEC = StreamCodec.composite(
+                ByteBufCodecs.VAR_INT, MapChunkTile::cx,
+                ByteBufCodecs.VAR_INT, MapChunkTile::cz,
+                ByteBufCodecs.BYTE_ARRAY, MapChunkTile::data,
+                MapChunkTile::new);
+    }
+
+    public record MapTerrainRequest(String dim, List<Long> chunks) implements CustomPacketPayload {
+        public static final Type<MapTerrainRequest> TYPE = new Type<>(BSBEconomy.id("map_terrain_request"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, MapTerrainRequest> CODEC = StreamCodec.composite(
+                ByteBufCodecs.STRING_UTF8, MapTerrainRequest::dim,
+                ByteBufCodecs.VAR_LONG.apply(ByteBufCodecs.list()), MapTerrainRequest::chunks,
+                MapTerrainRequest::new);
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    public record MapTerrainSync(String dim, List<MapChunkTile> tiles) implements CustomPacketPayload {
+        public static final Type<MapTerrainSync> TYPE = new Type<>(BSBEconomy.id("map_terrain_sync"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, MapTerrainSync> CODEC = StreamCodec.composite(
+                ByteBufCodecs.STRING_UTF8, MapTerrainSync::dim,
+                MapChunkTile.CODEC.apply(ByteBufCodecs.list()), MapTerrainSync::tiles,
+                MapTerrainSync::new);
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
     public static void registerTypes() {
         PayloadTypeRegistry.clientboundPlay().register(BalanceSync.TYPE, BalanceSync.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(PlayerList.TYPE, PlayerList.CODEC);
@@ -548,5 +614,11 @@ public final class Packets {
         PayloadTypeRegistry.serverboundPlay().register(AdminTeleport.TYPE, AdminTeleport.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(SpectateExit.TYPE, SpectateExit.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(MiniGameScore.TYPE, MiniGameScore.CODEC);
+
+        PayloadTypeRegistry.clientboundPlay().register(MapSync.TYPE, MapSync.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(MapTerrainSync.TYPE, MapTerrainSync.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(MapRequest.TYPE, MapRequest.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(MapVisibilitySet.TYPE, MapVisibilitySet.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(MapTerrainRequest.TYPE, MapTerrainRequest.CODEC);
     }
 }

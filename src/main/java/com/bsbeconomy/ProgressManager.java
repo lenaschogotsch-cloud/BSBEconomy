@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.BiPredicate;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
@@ -12,17 +13,17 @@ import net.minecraft.server.level.ServerPlayer;
 public final class ProgressManager {
     private ProgressManager() {}
 
-    public record Achievement(String id, String name, long reward, BiPredicate<ProgressData.Entry, Long> condition) {}
+    public record Achievement(String id, long reward, BiPredicate<ProgressData.Entry, Long> condition) {}
 
     public static final List<Achievement> ACHIEVEMENTS = List.of(
-            new Achievement("first_sale", "Erster Verkauf", 50, (e, bal) -> e.itemsSold >= 1),
-            new Achievement("trader", "H\u00e4ndler", 500, (e, bal) -> e.itemsSold >= 500),
-            new Achievement("rich", "Wohlhabend", 500, (e, bal) -> bal >= 10_000),
-            new Achievement("generous", "Gro\u00dfz\u00fcgig", 200, (e, bal) -> e.totalPaid >= 1_000),
-            new Achievement("streak3", "Dranbleiber", 150, (e, bal) -> e.streak >= 3),
-            new Achievement("streak7", "Stammspieler", 500, (e, bal) -> e.streak >= 7),
-            new Achievement("level5", "Level 5", 300, (e, bal) -> e.level >= 5),
-            new Achievement("level10", "Level 10", 1000, (e, bal) -> e.level >= 10)
+            new Achievement("first_sale", 50, (e, bal) -> e.itemsSold >= 1),
+            new Achievement("trader", 500, (e, bal) -> e.itemsSold >= 500),
+            new Achievement("rich", 500, (e, bal) -> bal >= 10_000),
+            new Achievement("generous", 200, (e, bal) -> e.totalPaid >= 1_000),
+            new Achievement("streak3", 150, (e, bal) -> e.streak >= 3),
+            new Achievement("streak7", 500, (e, bal) -> e.streak >= 7),
+            new Achievement("level5", 300, (e, bal) -> e.level >= 5),
+            new Achievement("level10", 1000, (e, bal) -> e.level >= 10)
     );
 
     public static ProgressData data(MinecraftServer server) {
@@ -71,7 +72,7 @@ public final class ProgressManager {
         long today = today();
 
         if (e.lastClaimDay == today) {
-            EconomyManager.notifyPlayer(player, "Tägliche Belohnung", "Die hast du heute schon abgeholt. Komm morgen wieder!");
+            EconomyManager.notifyTr(player, "bsbeconomy.notify.title.daily", "bsbeconomy.notify.daily.already");
             return;
         }
 
@@ -83,8 +84,8 @@ public final class ProgressManager {
         eco.set(id, eco.get(id) + reward);
         pd.markChanged();
 
-        EconomyManager.notifyPlayer(player, "Tägliche Belohnung",
-                "Tag " + e.streak + ": +" + Money.format(reward));
+        EconomyManager.notifyTr(player, "bsbeconomy.notify.title.daily",
+                "bsbeconomy.notify.daily.claimed", e.streak, Money.format(reward));
 
         addXp(server, player, 20);
         checkAchievements(server, player);
@@ -105,8 +106,8 @@ public final class ProgressManager {
             e.level++;
             long bonus = e.level * 100L;
             eco.set(id, eco.get(id) + bonus);
-            EconomyManager.notifyPlayer(player, "Level-Up!",
-                    "Du bist jetzt Level " + e.level + " (+" + Money.format(bonus) + ")");
+            EconomyManager.notifyTr(player, "bsbeconomy.notify.title.levelup",
+                    "bsbeconomy.notify.levelup", e.level, Money.format(bonus));
         }
         pd.markChanged();
     }
@@ -148,8 +149,10 @@ public final class ProgressManager {
                 if (!e.achievements.contains(a.id()) && a.condition().test(e, eco.get(id))) {
                     e.achievements.add(a.id());
                     eco.set(id, eco.get(id) + a.reward());
-                    EconomyManager.notifyPlayer(player, "Erfolg freigeschaltet!",
-                            a.name() + " (+" + Money.format(a.reward()) + ")");
+                    EconomyManager.notifyTr(player, "bsbeconomy.notify.title.achievement",
+                            "bsbeconomy.notify.achievement",
+                            Component.translatable("bsbeconomy.ach." + a.id()),
+                            Money.format(a.reward()));
                     changed = true;
                 }
             }

@@ -28,6 +28,7 @@ public class BSBEconomy implements ModInitializer {
         UltimateManager.init();
         UltimateExpansionManager.init();
         UltimateFinalManager.init();
+        LiveMapManager.init();
         // Shop-Preise erst laden, wenn der Server steht (dann sind alle Items sicher registriert).
         ServerLifecycleEvents.SERVER_STARTED.register(server -> ShopConfig.load());
         LOGGER.info("BSBEconomy geladen.");

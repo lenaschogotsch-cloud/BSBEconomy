@@ -5,7 +5,6 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
@@ -13,6 +12,7 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.EntityArgument;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -97,7 +97,8 @@ public final class SocialManager {
         ShopManager.forget(player.getUUID());
         for (ServerPlayer other : server.getPlayerList().getPlayers()) {
             if (other != player && d.hasFriend(other.getUUID(), player.getUUID())) {
-                EconomyManager.notifyPlayer(other, "Freund online", player.getName().getString() + " ist jetzt online.");
+                EconomyManager.notifyTr(other, "bsbeconomy.notify.title.friend_online",
+                        "bsbeconomy.notify.friend_online", player.getName().getString());
             }
         }
     }
@@ -131,21 +132,23 @@ public final class SocialManager {
     private static void addFriend(MinecraftServer server, ServerPlayer from, UUID targetId) {
         ServerPlayer target = server.getPlayerList().getPlayer(targetId);
         if (target == null || target == from) {
-            EconomyManager.notifyPlayer(from, "Freunde", "Der Spieler ist nicht online.");
+            EconomyManager.notifyTr(from, "bsbeconomy.notify.title.friends", "bsbeconomy.notify.player_not_online");
             return;
         }
         SocialData d = data(server);
         SocialData.Entry e = d.get(from.getUUID());
         if (e.friends.size() >= MAX_FRIENDS) {
-            EconomyManager.notifyPlayer(from, "Freunde", "Deine Freundesliste ist voll.");
+            EconomyManager.notifyTr(from, "bsbeconomy.notify.title.friends", "bsbeconomy.notify.friends_full");
             return;
         }
         d.setName(targetId, target.getName().getString());
         e.ignores.remove(targetId);
         if (e.friends.add(targetId)) {
             d.markChanged();
-            EconomyManager.notifyPlayer(from, "Freunde", target.getName().getString() + " ist jetzt dein Freund.");
-            EconomyManager.notifyPlayer(target, "Freunde", from.getName().getString() + " hat dich als Freund hinzugef\u00fcgt.");
+            EconomyManager.notifyTr(from, "bsbeconomy.notify.title.friends",
+                    "bsbeconomy.notify.friend_added", target.getName().getString());
+            EconomyManager.notifyTr(target, "bsbeconomy.notify.title.friends",
+                    "bsbeconomy.notify.friend_added_you", from.getName().getString());
         }
         sendSocial(server, from);
     }
@@ -164,7 +167,7 @@ public final class SocialManager {
         SocialData.Entry e = d.get(from.getUUID());
         if (ignore) {
             if (e.ignores.size() >= MAX_IGNORES) {
-                EconomyManager.notifyPlayer(from, "Ignorieren", "Deine Ignorieren-Liste ist voll.");
+                EconomyManager.notifyTr(from, "bsbeconomy.notify.title.ignore", "bsbeconomy.notify.ignore_full");
                 return;
             }
             ServerPlayer online = server.getPlayerList().getPlayer(targetId);
@@ -195,20 +198,20 @@ public final class SocialManager {
         long now = System.currentTimeMillis();
         Long last = LAST_DM.get(from.getUUID());
         if (last != null && now - last < DM_COOLDOWN_MS) {
-            EconomyManager.notifyPlayer(from, "Nachricht", "Nicht so schnell.");
+            EconomyManager.notifyTr(from, "bsbeconomy.notify.title.dm", "bsbeconomy.notify.dm_cooldown");
             return;
         }
         ServerPlayer to = server.getPlayerList().getPlayer(targetId);
         if (to == null || to == from) {
-            EconomyManager.notifyPlayer(from, "Nachricht", "Der Spieler ist nicht online.");
+            EconomyManager.notifyTr(from, "bsbeconomy.notify.title.dm", "bsbeconomy.notify.player_not_online");
             return;
         }
         LAST_DM.put(from.getUUID(), now);
-        // Wer ignoriert wird, merkt nichts: es sieht fuer den Absender normal aus, wird aber nicht zugestellt.
         if (!data(server).ignores(to.getUUID(), from.getUUID())) {
             EconomyManager.send(to, new Packets.DirectMessage(from.getName().getString(), text));
         }
-        EconomyManager.notifyPlayer(from, "Nachricht", "Gesendet an " + to.getName().getString() + ".");
+        EconomyManager.notifyTr(from, "bsbeconomy.notify.title.dm",
+                "bsbeconomy.notify.dm_sent", to.getName().getString());
     }
 
     // ------------------------------------------------------------ TPA
@@ -216,7 +219,7 @@ public final class SocialManager {
     private static void tpaRequest(MinecraftServer server, ServerPlayer from, UUID targetId) {
         ServerPlayer to = server.getPlayerList().getPlayer(targetId);
         if (to == null || to == from) {
-            EconomyManager.notifyPlayer(from, "TPA", "Der Spieler ist nicht online.");
+            EconomyManager.notifyTr(from, "bsbeconomy.notify.title.tpa", "bsbeconomy.notify.player_not_online");
             return;
         }
         long now = System.currentTimeMillis();
@@ -225,13 +228,14 @@ public final class SocialManager {
             reqs.values().removeIf(exp -> exp < now);
             Long prev = reqs.get(from.getUUID());
             if (prev != null && prev > now) {
-                EconomyManager.notifyPlayer(from, "TPA", "Du hast schon eine offene Anfrage an diesen Spieler.");
+                EconomyManager.notifyTr(from, "bsbeconomy.notify.title.tpa", "bsbeconomy.notify.tpa_already");
                 return;
             }
             reqs.put(from.getUUID(), now + TPA_TIMEOUT_MS);
             EconomyManager.send(to, new Packets.TpaPopup(from.getUUID(), from.getName().getString(), TPA_TIMEOUT_MS));
         }
-        EconomyManager.notifyPlayer(from, "TPA", "Anfrage an " + to.getName().getString() + " gesendet.");
+        EconomyManager.notifyTr(from, "bsbeconomy.notify.title.tpa",
+                "bsbeconomy.notify.tpa_sent", to.getName().getString());
     }
 
     private static void respondLatest(MinecraftServer server, ServerPlayer target, boolean accept) {
@@ -244,7 +248,7 @@ public final class SocialManager {
             }
         }
         if (latest == null) {
-            EconomyManager.notifyPlayer(target, "TPA", "Keine offene Anfrage.");
+            EconomyManager.notifyTr(target, "bsbeconomy.notify.title.tpa", "bsbeconomy.notify.tpa_none");
             return;
         }
         tpaRespond(server, target, latest, accept);
@@ -254,30 +258,34 @@ public final class SocialManager {
         LinkedHashMap<UUID, Long> reqs = TPA.get(target.getUUID());
         Long exp = reqs == null ? null : reqs.remove(requesterId);
         if (exp == null || exp < System.currentTimeMillis()) {
-            EconomyManager.notifyPlayer(target, "TPA", "Keine offene Anfrage (oder sie ist abgelaufen).");
+            EconomyManager.notifyTr(target, "bsbeconomy.notify.title.tpa", "bsbeconomy.notify.tpa_expired");
             return;
         }
         ServerPlayer requester = server.getPlayerList().getPlayer(requesterId);
         if (requester == null) {
-            EconomyManager.notifyPlayer(target, "TPA", "Der Spieler ist nicht mehr online.");
+            EconomyManager.notifyTr(target, "bsbeconomy.notify.title.tpa", "bsbeconomy.notify.player_offline");
             return;
         }
         if (!accept) {
-            EconomyManager.notifyPlayer(requester, "TPA", target.getName().getString() + " hat abgelehnt.");
-            EconomyManager.notifyPlayer(target, "TPA", "Anfrage abgelehnt.");
+            EconomyManager.notifyTr(requester, "bsbeconomy.notify.title.tpa",
+                    "bsbeconomy.notify.tpa_declined_other", target.getName().getString());
+            EconomyManager.notifyTr(target, "bsbeconomy.notify.title.tpa", "bsbeconomy.notify.tpa_declined");
             return;
         }
         if (UltimateManager.inCombat(requester)) {
-            EconomyManager.notifyPlayer(requester, "TPA", "Im Kampf kannst du dich nicht teleportieren.");
-            EconomyManager.notifyPlayer(target, "TPA", requester.getName().getString() + " ist im Kampf.");
+            EconomyManager.notifyTr(requester, "bsbeconomy.notify.title.tpa", "bsbeconomy.notify.tpa_combat_self");
+            EconomyManager.notifyTr(target, "bsbeconomy.notify.title.tpa",
+                    "bsbeconomy.notify.tpa_combat_other", requester.getName().getString());
             return;
         }
         if (requester.isSpectator()) return;
         ServerLevel level = (ServerLevel) target.level();
         requester.teleportTo(level, target.getX(), target.getY(), target.getZ(),
-                Set.<Relative>of(), target.getYRot(), target.getXRot(), true);
-        EconomyManager.notifyPlayer(requester, "TPA", "Du wurdest zu " + target.getName().getString() + " teleportiert.");
-        EconomyManager.notifyPlayer(target, "TPA", requester.getName().getString() + " ist bei dir angekommen.");
+                java.util.Set.of(), target.getYRot(), target.getXRot(), true);
+        EconomyManager.notifyTr(requester, "bsbeconomy.notify.title.tpa",
+                "bsbeconomy.notify.tpa_teleported", target.getName().getString());
+        EconomyManager.notifyTr(target, "bsbeconomy.notify.title.tpa",
+                "bsbeconomy.notify.tpa_arrived", requester.getName().getString());
     }
 
     // ------------------------------------------------------------ Admin
@@ -287,7 +295,7 @@ public final class SocialManager {
         if (delta == 0 || Math.abs(delta) > ADMIN_MAX_DELTA) return;
         ServerPlayer target = server.getPlayerList().getPlayer(targetId);
         if (target == null) {
-            EconomyManager.notifyPlayer(admin, "Admin", "Der Spieler ist nicht online.");
+            EconomyManager.notifyTr(admin, "bsbeconomy.notify.title.admin", "bsbeconomy.notify.player_not_online");
             return;
         }
         EconomyData eco = EconomyManager.data(server);
@@ -295,27 +303,32 @@ public final class SocialManager {
         eco.set(targetId, newBalance);
         EconomyManager.sendBalance(server, target);
         if (target != admin) {
-            EconomyManager.notifyPlayer(target, "Kontostand ge\u00e4ndert", "Neuer Stand: " + Money.format(newBalance));
+            EconomyManager.notifyTr(target, "bsbeconomy.notify.title.balance_changed",
+                    "bsbeconomy.notify.balance_new", Money.format(newBalance));
         }
-        EconomyManager.notifyPlayer(admin, "Admin", target.getName().getString() + ": " + Money.format(newBalance));
-        BSBEconomy.LOGGER.info("Admin-Geld: {} -> {}: {} (neu {})",
+        EconomyManager.notifyTr(admin, "bsbeconomy.notify.title.admin",
+                "bsbeconomy.notify.admin_balance_set", target.getName().getString(), Money.format(newBalance));
+        BSBEconomy.LOGGER.info("Admin-Money: {} -> {}: {} (new {})",
                 admin.getName().getString(), target.getName().getString(), delta, newBalance);
     }
 
     private static void adminRole(MinecraftServer server, ServerPlayer actor, UUID targetId, boolean makeAdmin) {
-        if (rank(server, actor.getUUID()) < 2) return; // nur der Owner
+        if (rank(server, actor.getUUID()) < 2) return;
         if (BSBEconomy.OWNER_UUID.equals(targetId)) return;
         ServerPlayer target = server.getPlayerList().getPlayer(targetId);
         if (target == null) {
-            EconomyManager.notifyPlayer(actor, "Admin", "Der Spieler ist nicht online.");
+            EconomyManager.notifyTr(actor, "bsbeconomy.notify.title.admin", "bsbeconomy.notify.player_not_online");
             return;
         }
         SocialData d = data(server);
         d.setName(targetId, target.getName().getString());
         d.setAdmin(targetId, makeAdmin);
-        EconomyManager.notifyPlayer(target, "Rang", makeAdmin ? "Du bist jetzt Admin." : "Du bist kein Admin mehr.");
-        EconomyManager.notifyPlayer(actor, "Admin", target.getName().getString() + (makeAdmin ? " ist jetzt Admin." : " ist kein Admin mehr."));
-        BSBEconomy.LOGGER.info("Rang: {} -> {} admin={}", actor.getName().getString(), target.getName().getString(), makeAdmin);
+        EconomyManager.notifyTr(target, "bsbeconomy.notify.title.rank",
+                makeAdmin ? "bsbeconomy.notify.rank_now_admin" : "bsbeconomy.notify.rank_no_longer_admin");
+        EconomyManager.notifyTr(actor, "bsbeconomy.notify.title.admin",
+                makeAdmin ? "bsbeconomy.notify.admin_is_admin" : "bsbeconomy.notify.admin_not_admin",
+                target.getName().getString());
+        BSBEconomy.LOGGER.info("Role: {} -> {} admin={}", actor.getName().getString(), target.getName().getString(), makeAdmin);
         sendSocial(server, target);
         sendSocial(server, actor);
     }
@@ -325,8 +338,8 @@ public final class SocialManager {
         String text = clean(raw, 100);
         if (text.isEmpty()) return;
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
-            EconomyManager.notifyPlayer(p, "Ank\u00fcndigung", text);
+            EconomyManager.notifyPlayer(p, Component.translatable("bsbeconomy.notify.title.announce"), Component.literal(text));
         }
-        BSBEconomy.LOGGER.info("Ank\u00fcndigung von {}: {}", admin.getName().getString(), text);
+        BSBEconomy.LOGGER.info("Announcement from {}: {}", admin.getName().getString(), text);
     }
 }

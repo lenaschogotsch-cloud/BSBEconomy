@@ -57,11 +57,11 @@ public final class ShopManager {
     public static void buy(MinecraftServer server, ServerPlayer player, String id, int amount) {
         ShopConfig.ShopItem si = ShopConfig.get(id);
         if (si == null || si.buy() <= 0) {
-            EconomyManager.notifyPlayer(player, "Shop", "Dieses Item kann nicht gekauft werden.");
+            EconomyManager.notifyTr(player, "bsbeconomy.notify.title.shop", "bsbeconomy.notify.shop.cannot_buy");
             return;
         }
         if (amount < 1 || amount > MAX_BUY) {
-            EconomyManager.notifyPlayer(player, "Shop", "Ungültige Menge.");
+            EconomyManager.notifyTr(player, "bsbeconomy.notify.title.shop", "bsbeconomy.notify.shop.invalid_amount");
             return;
         }
 
@@ -69,12 +69,12 @@ public final class ShopManager {
         EconomyData eco = EconomyManager.data(server);
         long balance = eco.get(player.getUUID());
         if (balance < cost) {
-            EconomyManager.notifyPlayer(player, "Shop", "Du hast nicht genug Geld.");
+            EconomyManager.notifyTr(player, "bsbeconomy.notify.title.shop", "bsbeconomy.notify.shop.not_enough_money");
             return;
         }
 
         Item item = itemOf(id);
-        UltimateExpansionManager.recordBalance(server, player.getUUID(), "Shop-Kauf: " + id + " x" + amount);
+        UltimateExpansionManager.recordBalance(server, player.getUUID(), "Shop buy: " + id + " x" + amount);
         eco.set(player.getUUID(), balance - cost);
 
         int remaining = amount;
@@ -82,15 +82,14 @@ public final class ShopManager {
             int n = Math.min(remaining, new ItemStack(item).getMaxStackSize());
             ItemStack stack = new ItemStack(item, n);
             if (!player.getInventory().add(stack)) {
-                // Inventar voll: Rest vor die Fuesse legen, damit nichts verloren geht.
                 player.getInventory().add(stack);
             }
             remaining -= n;
         }
 
-        String name = new ItemStack(item).getHoverName().getString();
         EconomyManager.sendBalance(server, player);
-        EconomyManager.notifyPlayer(player, "Gekauft", amount + "x " + name + " f\u00fcr " + Money.format(cost));
+        EconomyManager.notifyTr(player, "bsbeconomy.notify.title.bought", "bsbeconomy.notify.shop.bought",
+                amount, new ItemStack(item).getHoverName(), Money.format(cost));
         ProgressManager.checkAchievements(server, player);
         ProgressManager.sendProgress(server, player);
     }
@@ -98,7 +97,7 @@ public final class ShopManager {
     public static void sell(MinecraftServer server, ServerPlayer player, String id, int amount) {
         ShopConfig.ShopItem si = ShopConfig.get(id);
         if (si == null || si.sell() <= 0) {
-            EconomyManager.notifyPlayer(player, "Shop", "Dieses Item kann nicht verkauft werden.");
+            EconomyManager.notifyTr(player, "bsbeconomy.notify.title.shop", "bsbeconomy.notify.shop.cannot_sell");
             return;
         }
 
@@ -107,7 +106,7 @@ public final class ShopManager {
         int have = count(inv, item);
         int toSell = (amount < 0) ? have : Math.min(amount, have);
         if (toSell <= 0) {
-            EconomyManager.notifyPlayer(player, "Shop", "Du hast dieses Item nicht im Inventar.");
+            EconomyManager.notifyTr(player, "bsbeconomy.notify.title.shop", "bsbeconomy.notify.shop.missing_item");
             return;
         }
 
@@ -124,11 +123,11 @@ public final class ShopManager {
 
         long earned = si.sell() * toSell;
         EconomyData eco = EconomyManager.data(server);
-        UltimateExpansionManager.recordBalance(server, player.getUUID(), "Shop-Verkauf: " + id + " x" + toSell);
+        UltimateExpansionManager.recordBalance(server, player.getUUID(), "Shop sell: " + id + " x" + toSell);
         eco.set(player.getUUID(), eco.get(player.getUUID()) + earned);
 
-        String name = new ItemStack(item).getHoverName().getString();
-        EconomyManager.notifyPlayer(player, "Verkauft", toSell + "x " + name + " f\u00fcr " + Money.format(earned));
+        EconomyManager.notifyTr(player, "bsbeconomy.notify.title.sold", "bsbeconomy.notify.shop.sold",
+                toSell, new ItemStack(item).getHoverName(), Money.format(earned));
         ProgressManager.onSold(server, player, toSell, earned);
     }
 }

@@ -1,29 +1,102 @@
 package com.bsbeconomy.client;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
+import java.util.List;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.network.chat.Component;
 
-/** Eigenes Benachrichtigungs-Overlay unten rechts (gleitet von rechts ein, Restzeit-Balken). */
+/** Eigenes Benachrichtigungs-Overlay unten rechts mit dynamischer Texthoehe und weichem abgerundetem Design. */
 public final class EconomyNotifications {
     private EconomyNotifications() {}
-    private record Notice(String title, String message, String sender, boolean player, long created) {}
-    private static final Deque<Notice> QUEUE = new ArrayDeque<>();
-    private static final long LIFE_MS = 5200L;
-    private static final int W = 206, H = 44, GAP = 4, MARGIN = 8;
 
-    public static synchronized void self(String title, String message) { add(title, message, "", false); }
-    public static synchronized void player(String sender, String message) { add("Nachricht", message, sender, true); }
-    private static void add(String title, String message, String sender, boolean player) {
+    private record Notice(Component title, Component message, String sender, boolean player, long created) {}
+
+    private static final Deque<Notice> QUEUE = new ArrayDeque<>();
+    private static final long LIFE_MS = 5600L;
+    private static final int W = 216;
+    private static final int MIN_H = 44;
+    private static final int GAP = 5;
+    private static final int MARGIN = 8;
+    private static final int TEXT_LEFT = 42;
+    private static final int TEXT_RIGHT_PAD = 10;
+
+    public static synchronized void self(String title, String message) {
+        add(Component.literal(title == null ? "" : title), Component.literal(message == null ? "" : message), "", false);
+    }
+
+    public static synchronized void self(Component title, Component message) {
+        add(title == null ? Component.empty() : title, message == null ? Component.empty() : message, "", false);
+    }
+
+    public static synchronized void player(String sender, String message) {
+        add(Component.translatable("bsbeconomy.notify.dm_title"),
+                Component.literal(message == null ? "" : message),
+                sender == null ? "" : sender, true);
+    }
+
+    private static void add(Component title, Component message, String sender, boolean player) {
         QUEUE.addFirst(new Notice(title, message, sender, player, System.currentTimeMillis()));
         while (QUEUE.size() > 4) QUEUE.removeLast();
     }
-    private static String fit(Minecraft mc, String value, int width) {
-        String s = value == null ? "" : value.replace('\n', ' ');
-        if (mc.font.width(s) <= width) return s;
-        while (s.length() > 1 && mc.font.width(s + "..") > width) s = s.substring(0, s.length() - 1);
+
+    private static String fit(Font font, String value, int width) {
+        String s = value == null ? "" : value.replace('\n', ' ').trim();
+        if (font.width(s) <= width) return s;
+        while (s.length() > 1 && font.width(s + "..") > width) s = s.substring(0, s.length() - 1);
         return s + "..";
+    }
+
+    /** Bricht lange Nachrichten sauber auf mehrere Zeilen um (inkl. ueberlanger Woerter). */
+    private static List<String> wrap(Font font, String raw, int maxWidth) {
+        List<String> out = new ArrayList<>();
+        String normalized = raw == null ? "" : raw.replace("\r\n", "\n").replace('\r', '\n').trim();
+        if (normalized.isEmpty()) {
+            out.add("");
+            return out;
+        }
+        for (String paragraph : normalized.split("\n")) {
+            String p = paragraph.trim();
+            if (p.isEmpty()) {
+                out.add("");
+                continue;
+            }
+            String[] words = p.split(" ");
+            StringBuilder line = new StringBuilder();
+            for (String word : words) {
+                if (word.isEmpty()) continue;
+                String candidate = line.isEmpty() ? word : line + " " + word;
+                if (font.width(candidate) <= maxWidth) {
+                    line = new StringBuilder(candidate);
+                } else {
+                    if (!line.isEmpty()) {
+                        out.add(line.toString());
+                        line = new StringBuilder();
+                    }
+                    // Ueberlanges Einzelwort notfalls Zeichenweise trennen
+                    if (font.width(word) > maxWidth) {
+                        StringBuilder part = new StringBuilder();
+                        for (int i = 0; i < word.length(); i++) {
+                            char ch = word.charAt(i);
+                            if (!part.isEmpty() && font.width(part.toString() + ch) > maxWidth) {
+                                out.add(part.toString());
+                                part = new StringBuilder();
+                            }
+                            part.append(ch);
+                        }
+                        if (!part.isEmpty()) line.append(part);
+                    } else {
+                        line.append(word);
+                    }
+                }
+            }
+            if (!line.isEmpty()) out.add(line.toString());
+        }
+        if (out.isEmpty()) out.add("");
+        return out;
     }
 
     public static synchronized void render(GuiGraphicsExtractor g) {
@@ -32,35 +105,55 @@ public final class EconomyNotifications {
         ClientSettings.load(mc);
         long now = System.currentTimeMillis();
         QUEUE.removeIf(n -> now - n.created() > LIFE_MS);
-        int sw = mc.getWindow().getGuiScaledWidth(), sh = mc.getWindow().getGuiScaledHeight();
-        // Liegt das TPA-Popup unten rechts, werden die Meldungen darueber gestapelt (nichts ueberlappt).
+        if (QUEUE.isEmpty()) return;
+
+        int sw = mc.getWindow().getGuiScaledWidth();
+        int sh = mc.getWindow().getGuiScaledHeight();
         int base = MARGIN + (ClientEconomyState.tpaFrom != null ? TpaHud.HEIGHT + GAP + 2 : 0);
-        int index = 0;
+        int yCursor = sh - base;
+        int maxTextW = W - TEXT_LEFT - TEXT_RIGHT_PAD;
+        int lineStep = mc.font.lineHeight + 2;
+
         for (Notice n : QUEUE) {
             long age = now - n.created();
             float life = Math.max(0f, 1f - age / (float) LIFE_MS);
             float t = Math.min(1f, age / 260f);
-            float ease = 1f - (1f - t) * (1f - t) * (1f - t);           // easeOutCubic
+            float ease = 1f - (1f - t) * (1f - t) * (1f - t);
             float fade = Math.min(1f, life * 6f);
-            int x = sw - W - MARGIN + (int) ((1f - ease) * (W + MARGIN + 6));
-            int y = sh - base - H - index * (H + GAP);
-            int accent = n.player() ? 0xFF65D6C5 : Theme.accent();
 
-            Theme.round(g, x, y, x + W, y + H, Theme.alpha(0xFF151925, 0.94f * fade));
-            Theme.round(g, x + 1, y + 1, x + W - 1, y + H - 1, Theme.alpha(0xFF222838, 0.94f * fade));
-            g.fill(x + 1, y + 7, x + 3, y + H - 7, Theme.alpha(accent, fade));
-            // Badge mit kleinem Puls beim Erscheinen
-            int pulse = age < 400 ? (int) (Math.sin(age / 400.0 * Math.PI) * 2) : 0;
-            Theme.round(g, x + 9 - pulse, y + 10 - pulse, x + 34 + pulse, y + 35 + pulse, Theme.alpha(accent, fade));
+            List<String> lines = wrap(mc.font, n.message().getString(), maxTextW);
+            int contentH = 8 + 13 + lines.size() * lineStep + 8;
+            int boxH = Math.max(MIN_H, contentH);
+            int x = sw - W - MARGIN + (int) ((1f - ease) * (W + MARGIN + 8));
+            int y = yCursor - boxH;
+            yCursor = y - GAP;
+            if (y < 4) break;
+
+            int accent = n.player() ? 0xFF65D6C5 : Theme.accent();
+            Theme.card(g, x, y, x + W, y + boxH, 9,
+                    Theme.alpha(Theme.card(), 0.94f * fade),
+                    Theme.alpha(Theme.mix(Theme.border(), accent, 0.35f), 0.7f * fade));
+            Theme.pill(g, x + 3, y + 7, x + 5, y + boxH - 7, Theme.alpha(accent, fade));
+
+            float pulse = age < 400 ? (float) Math.sin(age / 400.0 * Math.PI) * 1.4f : 0f;
+            int badgeCx = x + 22;
+            int badgeCy = y + boxH / 2;
+            Theme.circle(g, badgeCx, badgeCy, 11.5f + pulse, Theme.alpha(accent, fade));
             String badge = n.player() ? (n.sender().isEmpty() ? "?" : n.sender().substring(0, 1).toUpperCase()) : "!";
-            g.text(mc.font, badge, x + 21 - mc.font.width(badge) / 2, y + 18, Theme.alpha(0xFF10131B, fade), false);
-            String heading = n.player() ? n.sender() : n.title();
-            g.text(mc.font, fit(mc, heading, W - 52), x + 42, y + 9, Theme.alpha(0xFFF2F4FA, fade), true);
-            g.text(mc.font, fit(mc, n.message(), W - 52), x + 42, y + 23, Theme.alpha(0xFFB8C0D4, fade), false);
-            // Restzeit-Balken
-            int bw = (int) ((W - 14) * life);
-            g.fill(x + 7, y + H - 4, x + 7 + bw, y + H - 3, Theme.alpha(accent, 0.8f * fade));
-            index++;
+            g.text(mc.font, badge, badgeCx - mc.font.width(badge) / 2, badgeCy - mc.font.lineHeight / 2 + 1,
+                    Theme.alpha(0xFF10131B, fade), false);
+
+            String heading = n.player() ? n.sender() : n.title().getString();
+            g.text(mc.font, fit(mc.font, heading, maxTextW), x + TEXT_LEFT, y + 8, Theme.alpha(Theme.TEXT, fade), true);
+
+            int textY = y + 21;
+            for (String line : lines) {
+                g.text(mc.font, line, x + TEXT_LEFT, textY, Theme.alpha(0xFFB8C0D4, fade), false);
+                textY += lineStep;
+            }
+
+            int bw = Math.max(4, (int) ((W - 18) * life));
+            Theme.pill(g, x + 9, y + boxH - 5, x + 9 + bw, y + boxH - 3, Theme.alpha(accent, 0.85f * fade));
         }
     }
 }

@@ -90,7 +90,7 @@ public class SocialData extends SavedData {
 
     public String nameOf(UUID id) {
         Entry e = peek(id);
-        return (e == null || e.name.isEmpty()) ? "Unbekannt" : e.name;
+        return (e == null || e.name.isEmpty()) ? "?" : e.name;
     }
 
     public void setName(UUID id, String name) {

@@ -40,6 +40,10 @@ public final class ClientEconomyState {
     public static volatile long combatUntil = 0L;
     public static volatile boolean spectating = false;
 
+    // Live-Karte
+    public static volatile boolean mapSelfVisible = true;
+    public static volatile List<Packets.MapPlayerEntry> mapPlayers = List.of();
+
     // Kontostand-Anzeige: waehrend der Glücksrad-Animation wird der neue Stand zurueckgehalten.
     public static volatile long pendingBalance = -1L;
 

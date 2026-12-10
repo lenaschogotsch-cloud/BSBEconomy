@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -38,7 +39,6 @@ public final class EconomyManager {
                 MarketManager.buy(context.server(), context.player(), payload.id()));
         ServerPlayNetworking.registerGlobalReceiver(Packets.MarketCancel.TYPE, (payload, context) ->
                 MarketManager.cancel(context.server(), context.player(), payload.id()));
-
     }
 
     public static EconomyData data(MinecraftServer server) {
@@ -53,8 +53,12 @@ public final class EconomyManager {
         }
     }
 
-    public static void notifyPlayer(ServerPlayer player, String title, String message) {
+    public static void notifyPlayer(ServerPlayer player, Component title, Component message) {
         send(player, new Packets.Notify(title, message));
+    }
+
+    public static void notifyTr(ServerPlayer player, String titleKey, String msgKey, Object... args) {
+        notifyPlayer(player, Component.translatable(titleKey), Component.translatable(msgKey, args));
     }
 
     public static void sendBalance(MinecraftServer server, ServerPlayer player) {
@@ -77,32 +81,33 @@ public final class EconomyManager {
         SocialManager.sendSocial(server, player);
         MarketManager.send(player);
         UltimateManager.sendHomes(server, player);
+        LiveMapManager.sendMapSync(server, player);
     }
 
     public static void pay(MinecraftServer server, ServerPlayer from, UUID targetId, long amount) {
         if (amount <= 0 || amount > MAX_PAYMENT) {
-            notifyPlayer(from, "Zahlung fehlgeschlagen", "Ung\u00fcltiger Betrag.");
+            notifyTr(from, "bsbeconomy.notify.title.pay_failed", "bsbeconomy.notify.pay_invalid");
             return;
         }
         if (targetId.equals(from.getUUID())) {
-            notifyPlayer(from, "Zahlung fehlgeschlagen", "Du kannst dir selbst kein Geld senden.");
+            notifyTr(from, "bsbeconomy.notify.title.pay_failed", "bsbeconomy.notify.pay_self");
             return;
         }
         ServerPlayer to = server.getPlayerList().getPlayer(targetId);
         if (to == null) {
-            notifyPlayer(from, "Zahlung fehlgeschlagen", "Der Spieler ist nicht mehr online.");
+            notifyTr(from, "bsbeconomy.notify.title.pay_failed", "bsbeconomy.notify.player_offline");
             return;
         }
 
         EconomyData data = data(server);
         long balance = data.get(from.getUUID());
         if (balance < amount) {
-            notifyPlayer(from, "Zahlung fehlgeschlagen", "Du hast nicht genug Geld.");
+            notifyTr(from, "bsbeconomy.notify.title.pay_failed", "bsbeconomy.notify.not_enough_money");
             return;
         }
 
-        UltimateExpansionManager.recordBalance(server, from.getUUID(), "Überweisung gesendet: " + amount);
-        UltimateExpansionManager.recordBalance(server, to.getUUID(), "Überweisung erhalten: " + amount);
+        UltimateExpansionManager.recordBalance(server, from.getUUID(), "Transfer sent: " + amount);
+        UltimateExpansionManager.recordBalance(server, to.getUUID(), "Transfer received: " + amount);
         data.set(from.getUUID(), balance - amount);
         data.set(to.getUUID(), data.get(to.getUUID()) + amount);
 
@@ -111,10 +116,10 @@ public final class EconomyManager {
 
         sendBalance(server, from);
         sendBalance(server, to);
-        notifyPlayer(from, "Gesendet", "Du hast " + Money.format(amount) + " an " + toName + " gesendet.");
-        notifyPlayer(to, "Geld erhalten", fromName + " hat dir " + Money.format(amount) + " gesendet.");
+        notifyTr(from, "bsbeconomy.notify.title.pay_sent", "bsbeconomy.notify.pay_sent", Money.format(amount), toName);
+        notifyTr(to, "bsbeconomy.notify.title.pay_received", "bsbeconomy.notify.pay_received", fromName, Money.format(amount));
 
-        BSBEconomy.LOGGER.info("Zahlung: {} -> {}: {}", fromName, toName, amount);
+        BSBEconomy.LOGGER.info("Payment: {} -> {}: {}", fromName, toName, amount);
         ProgressManager.onPaid(server, from, amount);
         ProgressManager.checkAchievements(server, to);
         sendBalance(server, to);
