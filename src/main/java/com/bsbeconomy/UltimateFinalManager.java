@@ -10,7 +10,9 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -21,17 +23,17 @@ import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.commands.arguments.EntityArgument;
 import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
-import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.permissions.Permissions;
+import net.minecraft.util.Prediction;
 import net.minecraft.world.Container;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.EntitySpawnReason;
@@ -83,7 +85,7 @@ public final class UltimateFinalManager {
                     .then(Commands.literal("set").requires(Commands.hasPermission(Commands.LEVEL_ADMINS))
                         .then(Commands.argument("player", EntityArgument.player())
                             .then(Commands.argument("role", StringArgumentType.word())
-                                .suggests((c,b) -> net.minecraft.commands.SharedSuggestionProvider.suggest(List.of("player","mod","admin"), b))
+                                .suggests((c, b) -> SharedSuggestionProvider.suggest(List.of("player", "mod", "admin"), b))
                                 .executes(c -> setRole(c.getSource().getServer(), c.getSource().getPlayerOrException(), EntityArgument.getPlayer(c,"player"), StringArgumentType.getString(c,"role"))))))
                     .then(Commands.literal("show").then(Commands.argument("player", EntityArgument.player())
                         .executes(c -> showRole(c.getSource().getServer(), c.getSource().getPlayerOrException(), EntityArgument.getPlayer(c,"player"))))))
@@ -122,14 +124,14 @@ public final class UltimateFinalManager {
         });
 
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
-            if ("1".equals(data(server).get(K + "maintenance", "0")) && !canAdmin(server, handler.player.getUUID())) {
+            if ("1".equals(data(server).get(K + "maintenance", "0")) && !canAdmin(server, handler.getPlayer().getUUID())) {
                 handler.disconnect(Component.translatable("bsbeconomy.msg.security.maintenance_join_kick"));
             }
         });
         ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
             MinecraftServer server = entity.level().getServer();
             if (server != null && entity.getUUID().toString().equals(data(server).get(K + "boss:entity"))) {
-                rewardBoss(server, source.getEntity() instanceof ServerPlayer killer ? killer : null);
+                rewardBoss(server, source.getEntity() instanceof ServerPlayer killer ? Optional.of(killer) : Optional.empty());
             }
         });
         ServerTickEvents.END_SERVER_TICK.register(UltimateFinalManager::tick);
@@ -182,7 +184,7 @@ public final class UltimateFinalManager {
         if (slot < 0) { tell(buyer, "bsbeconomy.msg.chestshop.sold_out"); return InteractionResult.SUCCESS; }
         ItemStack stored = container.getItem(slot); ItemStack sold = container.removeItem(slot, stored.getCount()); container.setChanged();
         eco.set(buyer.getUUID(), eco.get(buyer.getUUID()) - price); eco.set(owner, Math.min(MAX_MONEY, eco.get(owner) + price));
-        if (!buyer.getInventory().add(sold.copy())) buyer.drop(sold.copy(), false, null);
+        if (!buyer.getInventory().add(sold.copy())) buyer.drop(sold.copy(), false, Prediction.SERVER_ONLY);
         EconomyManager.sendBalance(level.getServer(), buyer);
         ServerPlayer online = level.getServer().getPlayerList().getPlayer(owner); if (online != null) EconomyManager.sendBalance(level.getServer(), online);
         tell(buyer, "bsbeconomy.msg.chestshop.bought", sold.getCount(), sold.getHoverName(), Money.format(price));
@@ -210,7 +212,7 @@ public final class UltimateFinalManager {
     }
 
     private static int setRole(MinecraftServer s, ServerPlayer actor, ServerPlayer target, String requested) {
-        String r = requested.toLowerCase();
+        String r = requested.toLowerCase(Locale.ROOT);
         if (!List.of("player", "mod", "admin").contains(r)) { tell(actor, "bsbeconomy.msg.security.roles"); return 0; }
         if (target.getUUID().equals(BSBEconomy.OWNER_UUID)) { tell(actor, "bsbeconomy.msg.security.owner_locked"); return 0; }
         data(s).put(K + "role:" + target.getUUID(), r);
@@ -284,10 +286,11 @@ public final class UltimateFinalManager {
         return 1;
     }
 
-    private static void rewardBoss(MinecraftServer s, ServerPlayer killer) {
+    private static void rewardBoss(MinecraftServer s, Optional<ServerPlayer> maybeKiller) {
         UltimateData d = data(s); String tracked = d.get(K + "boss:entity");
         if (tracked == null) return;
         long reward = parse(d.get(K + "boss:reward", "0"));
+        ServerPlayer killer = maybeKiller.orElse(null);
         if (killer != null) {
             EconomyData eco = EconomyManager.data(s); eco.set(killer.getUUID(), Math.min(MAX_MONEY, eco.get(killer.getUUID()) + reward));
             EconomyManager.sendBalance(s, killer); tell(killer, "bsbeconomy.msg.event.boss_slain_killer", Money.format(reward));

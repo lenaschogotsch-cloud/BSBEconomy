@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
@@ -16,7 +17,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.entity.Relative;
 
 /** Server-Logik fuer Freunde, Nachrichten, Ignorieren, TPA, Raenge und Admin-Aktionen. */
 public final class SocialManager {
@@ -281,7 +281,7 @@ public final class SocialManager {
         if (requester.isSpectator()) return;
         ServerLevel level = (ServerLevel) target.level();
         requester.teleportTo(level, target.getX(), target.getY(), target.getZ(),
-                java.util.Set.of(), target.getYRot(), target.getXRot(), true);
+                Set.of(), target.getYRot(), target.getXRot(), true);
         EconomyManager.notifyTr(requester, "bsbeconomy.notify.title.tpa",
                 "bsbeconomy.notify.tpa_teleported", target.getName().getString());
         EconomyManager.notifyTr(target, "bsbeconomy.notify.title.tpa",

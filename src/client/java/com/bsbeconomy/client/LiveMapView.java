@@ -18,7 +18,6 @@ import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
-import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
 
 /**
@@ -83,7 +82,7 @@ public final class LiveMapView {
     public static void onTerrainSync(Packets.MapTerrainSync payload) {
         Map<Long, Tile> dimCache = CACHE.computeIfAbsent(payload.dim(), k -> new HashMap<>());
         for (Packets.MapChunkTile ct : payload.tiles()) {
-            long key = ChunkPos.asLong(ct.cx(), ct.cz());
+            long key = chunkKey(ct.cx(), ct.cz());
             Tile existing = dimCache.get(key);
             if (existing != null && existing.highRes) continue;
             byte[] d = ct.data();
@@ -301,7 +300,7 @@ public final class LiveMapView {
                     if (Math.abs(dx) != r && Math.abs(dz) != r) continue;
                     int cx = pcx + dx;
                     int cz = pcz + dz;
-                    long key = ChunkPos.asLong(cx, cz);
+                    long key = chunkKey(cx, cz);
                     Tile existing = dimCache.get(key);
                     if (existing != null && existing.highRes && now - existing.sampledAt < 3500L) continue;
                     LevelChunk chunk = mc.level.getChunkSource().getChunkNow(cx, cz);
@@ -351,7 +350,7 @@ public final class LiveMapView {
                     int cx = centerCx + dx;
                     int cz = centerCz + dz;
                     if (cx < minCx || cx > maxCx || cz < minCz || cz > maxCz) continue;
-                    long key = ChunkPos.asLong(cx, cz);
+                    long key = chunkKey(cx, cz);
                     if (dimCache.containsKey(key)) continue;
                     Long lastReq = req.get(key);
                     if (lastReq != null && now - lastReq < 12_000L) continue;
@@ -476,10 +475,14 @@ public final class LiveMapView {
     private static int lookup(Map<Long, Tile> dimCache, int wx, int wz) {
         int cx = wx >> 4;
         int cz = wz >> 4;
-        Tile t = dimCache.get(ChunkPos.asLong(cx, cz));
+        Tile t = dimCache.get(chunkKey(cx, cz));
         if (t == null) return -1;
         int idx = ((wz & 15) << 4) | (wx & 15);
         return (t.height[idx] << 24) | t.rgb[idx];
+    }
+
+    private static long chunkKey(int cx, int cz) {
+        return (cx & 0xFFFFFFFFL) | ((cz & 0xFFFFFFFFL) << 32);
     }
 
     private static float cornerMask(int px, int py, int w, int h, int r) {

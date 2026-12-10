@@ -6,6 +6,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.Prediction;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -82,7 +83,7 @@ public final class ShopManager {
             int n = Math.min(remaining, new ItemStack(item).getMaxStackSize());
             ItemStack stack = new ItemStack(item, n);
             if (!player.getInventory().add(stack)) {
-                player.getInventory().add(stack);
+                player.drop(stack, false, Prediction.SERVER_ONLY);
             }
             remaining -= n;
         }

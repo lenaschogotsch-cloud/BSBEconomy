@@ -1,424 +1,644 @@
 package com.bsbeconomy;
 
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.LongArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
-import java.time.Instant;
+import java.time.LocalDate;
+import java.time.temporal.WeekFields;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Random;
+import java.util.Set;
 import java.util.UUID;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.EntityArgument;
-import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.entity.Relative;
+import net.minecraft.world.level.GameType;
 
-/** Weitere Ultimate-Systeme: Marktplatz, Sparziele, Kursmarkt, Dauerauftraege,
- * Admin-Protokoll/Rollback und serverseitige Events. Alle Geldaktionen bleiben serverautoritativ. */
-public final class UltimateExpansionManager {
-    private UltimateExpansionManager() {}
-    private static final long MAX_AMOUNT = 1_000_000_000_000L;
-    private static final String P = "ux:";
+/** Erste serverseitige Ultimate-Systeme. Alle Kontobewegungen werden serverseitig validiert. */
+public final class UltimateManager {
+    private UltimateManager() {}
+    private static final Random RANDOM = new Random();
+    private record PendingTeleport(String encoded, boolean paid, double x, double y, double z, int ticks) {}
+    private static final Map<UUID, PendingTeleport> PENDING_TP = new HashMap<>();
+    private static final long HOME_BASE_COST = 25;
+    private static final int MAX_HOMES = 8;
+    private static final long COMBAT_MS = 15_000L;
+    private static final Map<UUID, Float> LAST_HEALTH = new HashMap<>();
+    private static final Map<UUID, Long> COMBAT_UNTIL = new HashMap<>();
+    private static final Map<UUID, String> SPECTATE_RETURN = new HashMap<>();
+    private static final Map<UUID, Boolean> SPECTATE_WAS_CREATIVE = new HashMap<>();
+    private static final Map<UUID, Long> MINIGAME_LAST = new HashMap<>();
+    private static final long MINIGAME_COOLDOWN_MS = 120_000L;
+    private static final long MINIGAME_MAX_REWARD = 40L;
+    private static final long LOTTO_TICKET_COST = 100;
+    private static final long LOTTO_START_JACKPOT = 5_000;
 
-    private static UltimateData data(MinecraftServer s) { return UltimateManager.data(s); }
+    public static UltimateData data(MinecraftServer server) {
+        return server.getDataStorage().computeIfAbsent(UltimateData.TYPE);
+    }
+
+    public static void init() {
+        ServerTickEvents.END_SERVER_TICK.register(server -> {
+            tickTeleports(server);
+            tickCombat(server);
+            tickWeeklyLotto(server);
+        });
+        registerReceivers();
+        CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {
+            dispatcher.register(Commands.literal("home")
+                    .then(Commands.literal("set").then(Commands.argument("name", StringArgumentType.word()).executes(c -> setHome(c.getSource().getServer(), c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "name")))))
+                    .then(Commands.literal("list").executes(c -> listHomes(c.getSource().getServer(), c.getSource().getPlayerOrException())))
+                    .then(Commands.literal("tp").then(Commands.argument("name", StringArgumentType.word()).executes(c -> teleportHome(c.getSource().getServer(), c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "name")))))
+                    .then(Commands.literal("delete").then(Commands.argument("name", StringArgumentType.word()).executes(c -> deleteHome(c.getSource().getServer(), c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "name"))))));
+
+            dispatcher.register(Commands.literal("warp")
+                    .then(Commands.literal("list").executes(c -> listWarps(c.getSource().getServer(), c.getSource().getPlayerOrException())))
+                    .then(Commands.literal("tp").then(Commands.argument("name", StringArgumentType.word()).executes(c -> teleportWarp(c.getSource().getServer(), c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "name")))))
+                    .then(Commands.literal("set").requires(Commands.hasPermission(Commands.LEVEL_ADMINS)).then(Commands.argument("name", StringArgumentType.word()).executes(c -> setWarp(c.getSource().getServer(), c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "name")))))
+                    .then(Commands.literal("delete").requires(Commands.hasPermission(Commands.LEVEL_ADMINS)).then(Commands.argument("name", StringArgumentType.word()).executes(c -> deleteWarp(c.getSource().getServer(), c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "name"))))));
+
+            dispatcher.register(Commands.literal("guild")
+                    .then(Commands.literal("create").then(Commands.argument("name", StringArgumentType.word()).executes(c -> createGuild(c.getSource().getServer(), c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "name")))))
+                    .then(Commands.literal("invite").then(Commands.argument("player", EntityArgument.player()).executes(c -> inviteGuild(c.getSource().getServer(), c.getSource().getPlayerOrException(), EntityArgument.getPlayer(c, "player")))))
+                    .then(Commands.literal("accept").then(Commands.argument("name", StringArgumentType.word()).executes(c -> joinGuild(c.getSource().getServer(), c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "name")))))
+                    .then(Commands.literal("leave").executes(c -> leaveGuild(c.getSource().getServer(), c.getSource().getPlayerOrException())))
+                    .then(Commands.literal("deposit").then(Commands.argument("amount", LongArgumentType.longArg(1)).executes(c -> guildMoney(c.getSource().getServer(), c.getSource().getPlayerOrException(), LongArgumentType.getLong(c, "amount"), true))))
+                    .then(Commands.literal("withdraw").then(Commands.argument("amount", LongArgumentType.longArg(1)).executes(c -> guildMoney(c.getSource().getServer(), c.getSource().getPlayerOrException(), LongArgumentType.getLong(c, "amount"), false))))
+                    .then(Commands.literal("top").executes(c -> guildTop(c.getSource().getServer(), c.getSource().getPlayerOrException())))
+                    .then(Commands.literal("info").executes(c -> guildInfo(c.getSource().getServer(), c.getSource().getPlayerOrException()))));
+
+            dispatcher.register(Commands.literal("season")
+                    .then(Commands.literal("info").executes(c -> seasonInfo(c.getSource().getServer(), c.getSource().getPlayerOrException())))
+                    .then(Commands.literal("claim").executes(c -> claimSeason(c.getSource().getServer(), c.getSource().getPlayerOrException()))));
+
+            dispatcher.register(Commands.literal("quest")
+                    .then(Commands.literal("list").executes(c -> questList(c.getSource().getServer(), c.getSource().getPlayerOrException())))
+                    .then(Commands.literal("claim").then(Commands.argument("period", StringArgumentType.word()).executes(c -> claimQuest(c.getSource().getServer(), c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "period"))))));
+
+            dispatcher.register(Commands.literal("wheel")
+                    .then(Commands.literal("spin").executes(c -> spinWheel(c.getSource().getServer(), c.getSource().getPlayerOrException())))
+                    .then(Commands.literal("history").executes(c -> wheelHistory(c.getSource().getServer(), c.getSource().getPlayerOrException()))));
+
+            dispatcher.register(Commands.literal("lotto")
+                    .executes(c -> lottoHelp(c.getSource().getPlayerOrException()))
+                    .then(Commands.literal("info").executes(c -> lottoInfo(c.getSource().getServer(), c.getSource().getPlayerOrException())))
+                    .then(Commands.literal("buy")
+                            .executes(c -> buyTicket(c.getSource().getServer(), c.getSource().getPlayerOrException(), 0))
+                            .then(Commands.argument("number", IntegerArgumentType.integer(1, 49))
+                                    .executes(c -> buyTicket(c.getSource().getServer(), c.getSource().getPlayerOrException(), IntegerArgumentType.getInteger(c, "number")))))
+                    .then(Commands.literal("history").executes(c -> lottoHistory(c.getSource().getServer(), c.getSource().getPlayerOrException())))
+                    .then(Commands.literal("winners").executes(c -> lottoWinners(c.getSource().getServer(), c.getSource().getPlayerOrException())))
+                    .then(Commands.literal("draw").requires(Commands.hasPermission(Commands.LEVEL_ADMINS))
+                            .executes(c -> drawLotto(c.getSource().getServer()))));
+        });
+    }
+
+    private static String homeKey(UUID id, String name) { return "home:" + id + ":" + name.toLowerCase(Locale.ROOT); }
+    private static String pos(ServerPlayer p) { return p.level().dimension().identifier() + "|" + p.getX() + "|" + p.getY() + "|" + p.getZ() + "|" + p.getYRot() + "|" + p.getXRot(); }
 
     private static void msg(ServerPlayer p, String key, Object... args) {
         p.sendSystemMessage(Component.translatable("bsbeconomy.chat.prefix", Component.translatable(key, args)));
     }
 
-    private static String id(UUID u) { return u.toString(); }
-    private static long number(String s, long fallback) { try { return Long.parseLong(s); } catch (Exception e) { return fallback; } }
-    private static String clean(String s) { return s.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_-]", ""); }
-
-    public static void init() {
-        CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {
-            dispatcher.register(Commands.literal("market")
-                .then(Commands.literal("sell").then(Commands.argument("price", LongArgumentType.longArg(1, MAX_AMOUNT)).executes(c -> marketSell(c.getSource().getServer(), c.getSource().getPlayerOrException(), LongArgumentType.getLong(c,"price")))))
-                .then(Commands.literal("list").executes(c -> marketList(c.getSource().getServer(), c.getSource().getPlayerOrException())))
-                .then(Commands.literal("buy").then(Commands.argument("id", LongArgumentType.longArg(1)).executes(c -> marketBuy(c.getSource().getServer(), c.getSource().getPlayerOrException(), LongArgumentType.getLong(c,"id")))))
-                .then(Commands.literal("cancel").then(Commands.argument("id", LongArgumentType.longArg(1)).executes(c -> marketCancel(c.getSource().getServer(), c.getSource().getPlayerOrException(), LongArgumentType.getLong(c,"id"))))));
-
-            dispatcher.register(Commands.literal("savings")
-                .then(Commands.literal("create").then(Commands.argument("name", StringArgumentType.word()).then(Commands.argument("target", LongArgumentType.longArg(1,MAX_AMOUNT)).executes(c -> savingsCreate(c.getSource().getServer(), c.getSource().getPlayerOrException(), StringArgumentType.getString(c,"name"), LongArgumentType.getLong(c,"target"))))))
-                .then(Commands.literal("deposit").then(Commands.argument("amount", LongArgumentType.longArg(1)).executes(c -> savingsMove(c.getSource().getServer(), c.getSource().getPlayerOrException(), LongArgumentType.getLong(c,"amount"), true))))
-                .then(Commands.literal("withdraw").then(Commands.argument("amount", LongArgumentType.longArg(1)).executes(c -> savingsMove(c.getSource().getServer(), c.getSource().getPlayerOrException(), LongArgumentType.getLong(c,"amount"), false))))
-                .then(Commands.literal("list").executes(c -> savingsList(c.getSource().getServer(), c.getSource().getPlayerOrException()))));
-
-            dispatcher.register(Commands.literal("stock")
-                .then(Commands.literal("list").executes(c -> stockList(c.getSource().getServer(), c.getSource().getPlayerOrException())))
-                .then(Commands.literal("buy").then(Commands.argument("symbol", StringArgumentType.word()).then(Commands.argument("units", LongArgumentType.longArg(1,100000)).executes(c -> stockTrade(c.getSource().getServer(), c.getSource().getPlayerOrException(), StringArgumentType.getString(c,"symbol"), LongArgumentType.getLong(c,"units"), true)))))
-                .then(Commands.literal("sell").then(Commands.argument("symbol", StringArgumentType.word()).then(Commands.argument("units", LongArgumentType.longArg(1,100000)).executes(c -> stockTrade(c.getSource().getServer(), c.getSource().getPlayerOrException(), StringArgumentType.getString(c,"symbol"), LongArgumentType.getLong(c,"units"), false))))));
-
-            dispatcher.register(Commands.literal("recurring")
-                .then(Commands.literal("set").then(Commands.argument("player", EntityArgument.player()).then(Commands.argument("amount", LongArgumentType.longArg(1,MAX_AMOUNT)).then(Commands.argument("minutes", LongArgumentType.longArg(30,10080)).executes(c -> recurringSet(c.getSource().getServer(), c.getSource().getPlayerOrException(), EntityArgument.getPlayer(c,"player"), LongArgumentType.getLong(c,"amount"), LongArgumentType.getLong(c,"minutes")))))))
-                .then(Commands.literal("stop").executes(c -> recurringStop(c.getSource().getServer(), c.getSource().getPlayerOrException())))
-                .then(Commands.literal("info").executes(c -> recurringInfo(c.getSource().getServer(), c.getSource().getPlayerOrException()))));
-
-            dispatcher.register(Commands.literal("bsbadmin").requires(Commands.hasPermission(Commands.LEVEL_ADMINS))
-                .then(Commands.literal("warn").then(Commands.argument("player", EntityArgument.player()).then(Commands.argument("reason", StringArgumentType.greedyString()).executes(c -> adminWarn(c.getSource().getServer(), c.getSource().getPlayerOrException(), EntityArgument.getPlayer(c,"player"), StringArgumentType.getString(c,"reason"))))))
-                .then(Commands.literal("rollback").then(Commands.argument("player", EntityArgument.player()).then(Commands.argument("balance", LongArgumentType.longArg(0,MAX_AMOUNT)).executes(c -> adminRollback(c.getSource().getServer(), c.getSource().getPlayerOrException(), EntityArgument.getPlayer(c,"player"), LongArgumentType.getLong(c,"balance"))))))
-                .then(Commands.literal("history").then(Commands.argument("player", EntityArgument.player()).executes(c -> adminHistory(c.getSource().getServer(), c.getSource().getPlayerOrException(), EntityArgument.getPlayer(c,"player")))))
-                .then(Commands.literal("announce").then(Commands.argument("text", StringArgumentType.greedyString()).executes(c -> announce(c.getSource().getServer(), StringArgumentType.getString(c,"text")))))
-                .then(Commands.literal("backup").executes(c -> adminBackup(c.getSource().getServer(), c.getSource().getPlayerOrException()))));
-
-            dispatcher.register(Commands.literal("bsevent")
-                .then(Commands.literal("boss").then(Commands.literal("start").then(Commands.argument("reward", LongArgumentType.longArg(1,MAX_AMOUNT)).executes(c -> bossStart(c.getSource().getServer(), c.getSource().getPlayerOrException(), LongArgumentType.getLong(c,"reward")))))
-                    .then(Commands.literal("join").executes(c -> bossJoin(c.getSource().getServer(), c.getSource().getPlayerOrException())))
-                    .then(Commands.literal("finish").requires(Commands.hasPermission(Commands.LEVEL_ADMINS)).executes(c -> bossFinish(c.getSource().getServer(), c.getSource().getPlayerOrException()))))
-                .then(Commands.literal("treasure").then(Commands.literal("start").requires(Commands.hasPermission(Commands.LEVEL_ADMINS)).then(Commands.argument("hint", StringArgumentType.greedyString()).executes(c -> treasureStart(c.getSource().getServer(), c.getSource().getPlayerOrException(), StringArgumentType.getString(c,"hint")))))
-                    .then(Commands.literal("code").requires(Commands.hasPermission(Commands.LEVEL_ADMINS)).executes(c -> treasureCode(c.getSource().getServer(), c.getSource().getPlayerOrException())))
-                    .then(Commands.literal("claim").then(Commands.argument("code", StringArgumentType.word()).executes(c -> treasureClaim(c.getSource().getServer(), c.getSource().getPlayerOrException(), StringArgumentType.getString(c,"code"))))))
-                .then(Commands.literal("tournament").then(Commands.literal("join").executes(c -> tournamentJoin(c.getSource().getServer(), c.getSource().getPlayerOrException())))
-                    .then(Commands.literal("score").requires(Commands.hasPermission(Commands.LEVEL_ADMINS)).then(Commands.argument("player", EntityArgument.player()).then(Commands.argument("points", LongArgumentType.longArg(0,1_000_000)).executes(c -> tournamentScore(c.getSource().getServer(), EntityArgument.getPlayer(c,"player"), LongArgumentType.getLong(c,"points"))))))
-                    .then(Commands.literal("top").executes(c -> tournamentTop(c.getSource().getServer(), c.getSource().getPlayerOrException())))
-                    .then(Commands.literal("reset").requires(Commands.hasPermission(Commands.LEVEL_ADMINS)).executes(c -> tournamentReset(c.getSource().getServer(), c.getSource().getPlayerOrException())))));
-        });
-        ServerTickEvents.END_SERVER_TICK.register(UltimateExpansionManager::tickRecurring);
+    private static int setHome(MinecraftServer s, ServerPlayer p, String name) {
+        UltimateData d = data(s); String key = homeKey(p.getUUID(), name);
+        long count = d.entries().keySet().stream().filter(k -> k.startsWith("home:" + p.getUUID() + ":")).count();
+        if (d.get(key) == null && count >= MAX_HOMES) { msg(p, "bsbeconomy.msg.home.max", MAX_HOMES); return 0; }
+        d.put(key, pos(p)); msg(p, "bsbeconomy.msg.home.saved", name); sendHomes(s, p); return 1;
     }
 
-    // ---------------- Spieler-Marktplatz ----------------
-    private static int marketSell(MinecraftServer s, ServerPlayer p, long price) {
-        ItemStack hand = p.getMainHandItem();
-        if (hand.isEmpty()) { msg(p, "bsbeconomy.msg.market.hold_item"); return 0; }
-        if (!hand.getComponentsPatch().isEmpty()) { msg(p, "bsbeconomy.msg.market.plain_only"); return 0; }
-        String item = BuiltInRegistries.ITEM.getKey(hand.getItem()).toString();
-        Component itemName = hand.getHoverName().copy();
-        int count = hand.getCount(); hand.shrink(count);
-        long n = number(data(s).get(P+"market:next","1"),1); data(s).put(P+"market:next",Long.toString(n+1));
-        data(s).put(P+"market:item:"+n,item); data(s).put(P+"market:count:"+n,Integer.toString(count));
-        data(s).put(P+"market:seller:"+n,id(p.getUUID())); data(s).put(P+"market:name:"+n,p.getName().getString()); data(s).put(P+"market:price:"+n,Long.toString(price));
-        msg(p, "bsbeconomy.msg.market.listed", n, count, itemName, Money.format(price)); MarketManager.sendAll(s); return 1;
+    private static int listHomes(MinecraftServer s, ServerPlayer p) {
+        String prefix = "home:" + p.getUUID() + ":";
+        List<String> names = data(s).entries().keySet().stream().filter(k -> k.startsWith(prefix)).map(k -> k.substring(prefix.length())).sorted().toList();
+        if (names.isEmpty()) msg(p, "bsbeconomy.msg.home.empty");
+        else msg(p, "bsbeconomy.msg.home.list", String.join(", ", names));
+        return 1;
     }
 
-    private static int marketList(MinecraftServer s, ServerPlayer p) {
-        UltimateData d = data(s); int shown = 0;
-        for (String k : d.entries().keySet().stream().filter(k -> k.startsWith(P + "market:item:")).sorted().toList()) {
-            String n = k.substring((P + "market:item:").length());
-            p.sendSystemMessage(Component.translatable("bsbeconomy.chat.prefix",
-                    Component.literal("#" + n + " · " + d.get(k) + " x" + d.get(P + "market:count:" + n, "1")
-                            + " · " + d.get(P + "market:name:" + n, "?") + " · " + Money.format(number(d.get(P + "market:price:" + n, "0"), 0)))));
-            if (++shown >= 12) break;
+    private static int deleteHome(MinecraftServer s, ServerPlayer p, String name) {
+        UltimateData d = data(s); String key = homeKey(p.getUUID(), name);
+        if (d.get(key) == null) { msg(p, "bsbeconomy.msg.home.missing"); return 0; }
+        d.remove(key); d.remove(colorKey(p.getUUID(), name));
+        msg(p, "bsbeconomy.msg.home.deleted"); sendHomes(s, p); return 1;
+    }
+
+    private static int teleportHome(MinecraftServer s, ServerPlayer p, String name) {
+        String value = data(s).get(homeKey(p.getUUID(), name));
+        if (value == null) { msg(p, "bsbeconomy.msg.home.not_found"); return 0; }
+        return teleport(s, p, value, false);
+    }
+
+    private static int setWarp(MinecraftServer s, ServerPlayer p, String name) {
+        data(s).put("warp:" + name.toLowerCase(Locale.ROOT), pos(p));
+        msg(p, "bsbeconomy.msg.warp.set", name); return 1;
+    }
+
+    private static int deleteWarp(MinecraftServer s, ServerPlayer p, String name) {
+        data(s).remove("warp:" + name.toLowerCase(Locale.ROOT));
+        msg(p, "bsbeconomy.msg.warp.deleted"); return 1;
+    }
+
+    private static int listWarps(MinecraftServer s, ServerPlayer p) {
+        List<String> names = data(s).entries().keySet().stream().filter(k -> k.startsWith("warp:")).map(k -> k.substring(5)).sorted().toList();
+        if (names.isEmpty()) msg(p, "bsbeconomy.msg.warp.empty");
+        else msg(p, "bsbeconomy.msg.warp.list", String.join(", ", names));
+        return 1;
+    }
+
+    private static int teleportWarp(MinecraftServer s, ServerPlayer p, String name) {
+        String value = data(s).get("warp:" + name.toLowerCase(Locale.ROOT));
+        if (value == null) { msg(p, "bsbeconomy.msg.warp.not_found"); return 0; }
+        return teleport(s, p, value, false);
+    }
+
+    private static int teleport(MinecraftServer s, ServerPlayer p, String encoded, boolean paid) {
+        if (inCombat(p)) { msg(p, "bsbeconomy.msg.tp.combat", combatSeconds(p)); return 0; }
+        if (p.isSpectator()) { msg(p, "bsbeconomy.msg.tp.spectator"); return 0; }
+        try {
+            String[] a = encoded.split("\\|");
+            Identifier loc = Identifier.parse(a[0]);
+            ServerLevel level = s.getLevel(ResourceKey.create(Registries.DIMENSION, loc));
+            if (level == null) { msg(p, "bsbeconomy.msg.tp.dim_unavailable"); return 0; }
+            double x = Double.parseDouble(a[1]), y = Double.parseDouble(a[2]), z = Double.parseDouble(a[3]);
+            long cost = paid ? Math.max(HOME_BASE_COST, Math.round(Math.sqrt(p.distanceToSqr(x, y, z)) * 0.5)) : 0;
+            if (EconomyManager.data(s).get(p.getUUID()) < cost) { msg(p, "bsbeconomy.msg.tp.not_enough", Money.format(cost)); return 0; }
+            PENDING_TP.put(p.getUUID(), new PendingTeleport(encoded, paid, p.getX(), p.getY(), p.getZ(), 60));
+            if (cost > 0) msg(p, "bsbeconomy.msg.tp.starting_paid", Money.format(cost));
+            else msg(p, "bsbeconomy.msg.tp.starting_free");
+            return 1;
+        } catch (Exception ex) {
+            msg(p, "bsbeconomy.msg.tp.invalid");
+            BSBEconomy.LOGGER.warn("Invalid BSBEconomy teleport", ex);
+            return 0;
         }
-        if (shown == 0) msg(p, "bsbeconomy.msg.market.empty");
-        return 1;
     }
 
-    private static int marketBuy(MinecraftServer s, ServerPlayer p, long n) {
-        UltimateData d = data(s); String key = P + "market:item:" + n; String itemId = d.get(key);
-        if (itemId == null) { msg(p, "bsbeconomy.msg.market.unavailable"); return 0; }
-        UUID seller = UUID.fromString(d.get(P + "market:seller:" + n));
-        if (seller.equals(p.getUUID())) { msg(p, "bsbeconomy.msg.market.own"); return 0; }
-        long price = number(d.get(P + "market:price:" + n, "0"), 0); EconomyData eco = EconomyManager.data(s);
-        if (eco.get(p.getUUID()) < price) { msg(p, "bsbeconomy.msg.common.not_enough_money"); return 0; }
-        var item = BuiltInRegistries.ITEM.getValue(Identifier.parse(itemId));
-        if (item == null || item == net.minecraft.world.item.Items.AIR) { msg(p, "bsbeconomy.msg.market.bad_item"); return 0; }
-        int count = (int) number(d.get(P + "market:count:" + n, "1"), 1);
-        if (count < 1 || count > 64) { msg(p, "bsbeconomy.msg.market.bad_amount"); return 0; }
-        eco.set(p.getUUID(), eco.get(p.getUUID()) - price); eco.set(seller, eco.get(seller) + price);
-        ItemStack stack = new ItemStack(item, count); if (!p.getInventory().add(stack)) p.drop(stack, false, null);
-        for (String suffix : List.of("item:", "count:", "seller:", "name:", "price:")) d.remove(P + "market:" + suffix + n);
-        EconomyManager.sendBalance(s, p);
-        msg(p, "bsbeconomy.msg.market.bought", count, new ItemStack(item).getHoverName());
-        MarketManager.sendAll(s); return 1;
-    }
-
-    private static int marketCancel(MinecraftServer s, ServerPlayer p, long n) {
-        UltimateData d = data(s); String key = P + "market:item:" + n;
-        if (!id(p.getUUID()).equals(d.get(P + "market:seller:" + n))) { msg(p, "bsbeconomy.msg.market.only_seller"); return 0; }
-        var item = BuiltInRegistries.ITEM.getValue(Identifier.parse(d.get(key, "minecraft:air")));
-        int count = (int) number(d.get(P + "market:count:" + n, "1"), 1);
-        if (item != null) { ItemStack stack = new ItemStack(item, count); if (!p.getInventory().add(stack)) p.drop(stack, false, null); }
-        for (String suffix : List.of("item:", "count:", "seller:", "name:", "price:")) d.remove(P + "market:" + suffix + n);
-        msg(p, "bsbeconomy.msg.market.removed"); MarketManager.sendAll(s); return 1;
-    }
-
-    // ---------------- Sparziele ----------------
-    private static int savingsCreate(MinecraftServer s, ServerPlayer p, String name, long target) {
-        String k = P + "save:" + id(p.getUUID());
-        if (data(s).get(k + ":target") != null) { msg(p, "bsbeconomy.msg.savings.already"); return 0; }
-        data(s).put(k + ":name", clean(name));
-        data(s).put(k + ":target", Long.toString(target));
-        data(s).put(k + ":amount", "0");
-        msg(p, "bsbeconomy.msg.savings.created", clean(name), Money.format(target)); return 1;
-    }
-
-    private static int savingsMove(MinecraftServer s, ServerPlayer p, long amount, boolean deposit) {
-        UltimateData d = data(s); String k = P + "save:" + id(p.getUUID());
-        long saved = number(d.get(k + ":amount", "0"), 0);
-        EconomyData eco = EconomyManager.data(s); long bal = eco.get(p.getUUID());
-        if (deposit) {
-            if (bal < amount) { msg(p, "bsbeconomy.msg.common.not_enough_money"); return 0; }
-            eco.set(p.getUUID(), bal - amount); saved += amount;
-        } else {
-            if (saved < amount) { msg(p, "bsbeconomy.msg.savings.empty"); return 0; }
-            saved -= amount; eco.set(p.getUUID(), bal + amount);
-        }
-        d.put(k + ":amount", Long.toString(saved));
-        EconomyManager.sendBalance(s, p);
-        msg(p, "bsbeconomy.msg.savings.status", Money.format(saved), Money.format(number(d.get(k + ":target", "0"), 0)));
-        return 1;
-    }
-
-    private static int savingsList(MinecraftServer s, ServerPlayer p) {
-        String k = P + "save:" + id(p.getUUID()); UltimateData d = data(s);
-        String name = d.get(k + ":name");
-        if (name == null) msg(p, "bsbeconomy.msg.savings.none");
-        else msg(p, "bsbeconomy.msg.savings.list", name, Money.format(number(d.get(k + ":amount", "0"), 0)), Money.format(number(d.get(k + ":target", "0"), 0)));
-        return 1;
-    }
-
-    // ---------------- Kursmarkt ----------------
-    private static long stockPrice(UltimateData d, String symbol) { String k = P + "stock:price:" + clean(symbol); return number(d.get(k, ""), 0); }
-
-    private static int stockList(MinecraftServer s, ServerPlayer p) {
-        UltimateData d = data(s);
-        for (String sym : List.of("GOLD", "IRON", "DIAMOND")) {
-            long price = stockPrice(d, sym);
-            if (price == 0) { price = sym.equals("GOLD") ? 250 : sym.equals("IRON") ? 80 : 500; d.put(P + "stock:price:" + sym, Long.toString(price)); }
-            msg(p, "bsbeconomy.msg.stock.price", sym, Money.format(price));
-        }
-        msg(p, "bsbeconomy.msg.stock.note");
-        return 1;
-    }
-
-    private static int stockTrade(MinecraftServer s, ServerPlayer p, String raw, long units, boolean buy) {
-        String sym = clean(raw).toUpperCase(Locale.ROOT);
-        if (!List.of("GOLD", "IRON", "DIAMOND").contains(sym)) { msg(p, "bsbeconomy.msg.stock.symbols"); return 0; }
-        UltimateData d = data(s); long price = stockPrice(d, sym);
-        if (price == 0) { price = sym.equals("GOLD") ? 250 : sym.equals("IRON") ? 80 : 500; d.put(P + "stock:price:" + sym, Long.toString(price)); }
-        String holding = P + "holding:" + id(p.getUUID()) + ":" + sym;
-        long owned = number(d.get(holding, "0"), 0); long total = price * units; EconomyData eco = EconomyManager.data(s);
-        if (buy) {
-            if (eco.get(p.getUUID()) < total) { msg(p, "bsbeconomy.msg.common.not_enough_money"); return 0; }
-            eco.set(p.getUUID(), eco.get(p.getUUID()) - total); d.put(holding, Long.toString(owned + units));
-        } else {
-            if (owned < units) { msg(p, "bsbeconomy.msg.stock.not_enough_shares"); return 0; }
-            eco.set(p.getUUID(), eco.get(p.getUUID()) + total); d.put(holding, Long.toString(owned - units));
-        }
-        EconomyManager.sendBalance(s, p);
-        msg(p, buy ? "bsbeconomy.msg.stock.bought" : "bsbeconomy.msg.stock.sold", units, sym, Money.format(total));
-        return 1;
-    }
-
-    // ---------------- Dauerauftraege ----------------
-    private static int recurringSet(MinecraftServer s, ServerPlayer p, ServerPlayer target, long amount, long minutes) {
-        if (p.getUUID().equals(target.getUUID())) { msg(p, "bsbeconomy.msg.recurring.self"); return 0; }
-        String k = P + "rec:" + id(p.getUUID());
-        data(s).put(k + ":target", id(target.getUUID()));
-        data(s).put(k + ":name", target.getName().getString());
-        data(s).put(k + ":amount", Long.toString(amount));
-        data(s).put(k + ":period", Long.toString(minutes * 1200L));
-        data(s).put(k + ":next", Long.toString(s.overworld().getGameTime() + minutes * 1200L));
-        msg(p, "bsbeconomy.msg.recurring.set", Money.format(amount), minutes, target.getName().getString());
-        return 1;
-    }
-
-    private static int recurringStop(MinecraftServer s, ServerPlayer p) {
-        String k = P + "rec:" + id(p.getUUID());
-        data(s).remove(k + ":target");
-        msg(p, "bsbeconomy.msg.recurring.stopped"); return 1;
-    }
-
-    private static int recurringInfo(MinecraftServer s, ServerPlayer p) {
-        String k = P + "rec:" + id(p.getUUID());
-        if (data(s).get(k + ":target") == null) msg(p, "bsbeconomy.msg.recurring.none");
-        else msg(p, "bsbeconomy.msg.recurring.info", Money.format(number(data(s).get(k + ":amount", "0"), 0)), data(s).get(k + ":name", "?"));
-        return 1;
-    }
-
-    private static void tickRecurring(MinecraftServer s) {
-        long now = s.overworld().getGameTime(); UltimateData d = data(s);
-        long lastStockTick = number(d.get(P + "stock:lastTick", "0"), 0);
-        if (now - lastStockTick >= 24000L) {
-            for (String sym : List.of("GOLD", "IRON", "DIAMOND")) {
-                long price = stockPrice(d, sym);
-                if (price == 0) price = sym.equals("GOLD") ? 250 : sym.equals("IRON") ? 80 : 500;
-                long swing = Math.max(1, price / 10);
-                long next = Math.max(1, price + (long) (Math.random() * (swing * 2 + 1)) - swing);
-                d.put(P + "stock:price:" + sym, Long.toString(next));
+    private static void tickTeleports(MinecraftServer server) {
+        var iterator = PENDING_TP.entrySet().iterator();
+        while (iterator.hasNext()) {
+            var entry = iterator.next();
+            ServerPlayer player = server.getPlayerList().getPlayer(entry.getKey());
+            PendingTeleport pending = entry.getValue();
+            if (player == null) { iterator.remove(); continue; }
+            if (player.distanceToSqr(pending.x(), pending.y(), pending.z()) > 0.16) {
+                msg(player, "bsbeconomy.msg.tp.moved"); iterator.remove(); continue;
             }
-            d.put(P + "stock:lastTick", Long.toString(now));
+            int left = pending.ticks() - 1;
+            if (left > 0) { entry.setValue(new PendingTeleport(pending.encoded(), pending.paid(), pending.x(), pending.y(), pending.z(), left)); continue; }
+            iterator.remove();
+            if (inCombat(player)) { msg(player, "bsbeconomy.msg.tp.combat_abort"); continue; }
+            try {
+                String[] a = pending.encoded().split("\\|");
+                Identifier loc = Identifier.parse(a[0]);
+                ServerLevel level = server.getLevel(ResourceKey.create(Registries.DIMENSION, loc));
+                if (level == null) { msg(player, "bsbeconomy.msg.tp.target_unavailable"); continue; }
+                double x = Double.parseDouble(a[1]), y = Double.parseDouble(a[2]), z = Double.parseDouble(a[3]);
+                long cost = pending.paid() ? Math.max(HOME_BASE_COST, Math.round(Math.sqrt(player.distanceToSqr(x, y, z)) * 0.5)) : 0;
+                EconomyData eco = EconomyManager.data(server);
+                if (eco.get(player.getUUID()) < cost) { msg(player, "bsbeconomy.msg.tp.no_balance_abort"); continue; }
+                if (cost > 0) eco.set(player.getUUID(), eco.get(player.getUUID()) - cost);
+                player.teleportTo(level, x, y, z, Set.<Relative>of(), Float.parseFloat(a[4]), Float.parseFloat(a[5]), true);
+                EconomyManager.sendBalance(server, player);
+                sendHomes(server, player);
+                if (cost > 0) msg(player, "bsbeconomy.msg.tp.done_paid", Money.format(cost));
+                else msg(player, "bsbeconomy.msg.tp.done_free");
+            } catch (Exception ex) { msg(player, "bsbeconomy.msg.tp.failed"); }
         }
-        for (String k : d.entries().keySet().stream().filter(x -> x.startsWith(P + "rec:") && x.endsWith(":target")).toList()) {
-            String base = k.substring(0, k.length() - 7);
-            UUID from; try { from = UUID.fromString(base.substring((P + "rec:").length())); } catch (Exception ex) { continue; }
-            long next = number(d.get(base + ":next", "0"), 0);
-            if (now < next) continue;
-            ServerPlayer sender = s.getPlayerList().getPlayer(from);
-            UUID target; try { target = UUID.fromString(d.get(k)); } catch (Exception ex) { d.remove(k); continue; }
-            long amount = number(d.get(base + ":amount", "0"), 0);
-            if (sender != null && amount > 0) {
-                EconomyData eco = EconomyManager.data(s);
-                if (eco.get(from) >= amount) {
-                    eco.set(from, eco.get(from) - amount); eco.set(target, eco.get(target) + amount);
-                    EconomyManager.sendBalance(s, sender);
-                    ServerPlayer receiver = s.getPlayerList().getPlayer(target);
-                    if (receiver != null) EconomyManager.sendBalance(s, receiver);
-                    EconomyManager.notifyTr(sender, "bsbeconomy.notify.title.recurring", "bsbeconomy.notify.recurring_sent", Money.format(amount));
-                } else {
-                    EconomyManager.notifyTr(sender, "bsbeconomy.notify.title.recurring", "bsbeconomy.notify.recurring_skipped");
+    }
+
+    private static String guildOf(UltimateData d, UUID id) { return d.get("guildmember:" + id); }
+
+    private static int createGuild(MinecraftServer s, ServerPlayer p, String name) {
+        UltimateData d = data(s);
+        if (guildOf(d, p.getUUID()) != null) { msg(p, "bsbeconomy.msg.guild.already"); return 0; }
+        String n = name.toLowerCase(Locale.ROOT);
+        if (n.length() < 3 || n.length() > 16 || d.get("guild:" + n) != null) { msg(p, "bsbeconomy.msg.guild.bad_name"); return 0; }
+        d.put("guild:" + n, p.getUUID().toString());
+        d.put("guildmember:" + p.getUUID(), n);
+        d.put("guildbank:" + n, "0");
+        d.put("guildname:" + n, name);
+        msg(p, "bsbeconomy.msg.guild.created", name);
+        return 1;
+    }
+
+    private static int inviteGuild(MinecraftServer s, ServerPlayer p, ServerPlayer target) {
+        UltimateData d = data(s); String g = guildOf(d, p.getUUID());
+        if (g == null || !d.get("guild:" + g, "").equals(p.getUUID().toString())) { msg(p, "bsbeconomy.msg.guild.leader_invite"); return 0; }
+        d.put("guildinvite:" + target.getUUID(), g);
+        msg(target, "bsbeconomy.msg.guild.invited", d.get("guildname:" + g, g), g);
+        msg(p, "bsbeconomy.msg.guild.invite_sent");
+        return 1;
+    }
+
+    private static int joinGuild(MinecraftServer s, ServerPlayer p, String name) {
+        UltimateData d = data(s); String g = name.toLowerCase(Locale.ROOT);
+        if (guildOf(d, p.getUUID()) != null || !g.equals(d.get("guildinvite:" + p.getUUID()))) { msg(p, "bsbeconomy.msg.guild.no_invite"); return 0; }
+        d.put("guildmember:" + p.getUUID(), g); d.remove("guildinvite:" + p.getUUID());
+        msg(p, "bsbeconomy.msg.guild.joined"); return 1;
+    }
+
+    private static int leaveGuild(MinecraftServer s, ServerPlayer p) {
+        UltimateData d = data(s); String g = guildOf(d, p.getUUID());
+        if (g == null) { msg(p, "bsbeconomy.msg.guild.none"); return 0; }
+        if (d.get("guild:" + g, "").equals(p.getUUID().toString())) { msg(p, "bsbeconomy.msg.guild.leader_leave"); return 0; }
+        d.remove("guildmember:" + p.getUUID());
+        msg(p, "bsbeconomy.msg.guild.left"); return 1;
+    }
+
+    private static int guildMoney(MinecraftServer s, ServerPlayer p, long amount, boolean deposit) {
+        UltimateData d = data(s); String g = guildOf(d, p.getUUID());
+        if (g == null) { msg(p, "bsbeconomy.msg.guild.none"); return 0; }
+        long wallet = EconomyManager.data(s).get(p.getUUID()), bank = Long.parseLong(d.get("guildbank:" + g, "0"));
+        if (deposit) {
+            if (wallet < amount) { msg(p, "bsbeconomy.msg.common.not_enough_money"); return 0; }
+            EconomyManager.data(s).set(p.getUUID(), wallet - amount);
+            d.put("guildbank:" + g, Long.toString(Math.addExact(bank, amount)));
+        } else {
+            if (!d.get("guild:" + g, "").equals(p.getUUID().toString())) { msg(p, "bsbeconomy.msg.guild.leader_withdraw"); return 0; }
+            if (bank < amount) { msg(p, "bsbeconomy.msg.guild.bank_empty"); return 0; }
+            d.put("guildbank:" + g, Long.toString(bank - amount));
+            EconomyManager.data(s).set(p.getUUID(), Math.addExact(wallet, amount));
+        }
+        EconomyManager.sendBalance(s, p);
+        msg(p, deposit ? "bsbeconomy.msg.guild.deposited" : "bsbeconomy.msg.guild.withdrawn", Money.format(amount));
+        return 1;
+    }
+
+    private static int guildInfo(MinecraftServer s, ServerPlayer p) {
+        UltimateData d = data(s); String g = guildOf(d, p.getUUID());
+        if (g == null) { msg(p, "bsbeconomy.msg.guild.none"); return 0; }
+        long members = d.entries().entrySet().stream().filter(e -> e.getKey().startsWith("guildmember:") && e.getValue().equals(g)).count();
+        msg(p, "bsbeconomy.msg.guild.info", d.get("guildname:" + g, g), members,
+                Money.format(Long.parseLong(d.get("guildbank:" + g, "0"))), d.get("guild:" + g));
+        return 1;
+    }
+
+    private static int guildTop(MinecraftServer s, ServerPlayer p) {
+        List<String> rows = data(s).entries().entrySet().stream()
+                .filter(e -> e.getKey().startsWith("guildbank:"))
+                .sorted(Comparator.comparingLong((Map.Entry<String, String> e) -> Long.parseLong(e.getValue())).reversed())
+                .limit(5)
+                .map(e -> data(s).get("guildname:" + e.getKey().substring(10), e.getKey().substring(10)) + " - " + Money.format(Long.parseLong(e.getValue())))
+                .toList();
+        if (rows.isEmpty()) msg(p, "bsbeconomy.msg.guild.top_empty");
+        else msg(p, "bsbeconomy.msg.guild.top", String.join(" | ", rows));
+        return 1;
+    }
+
+    public static void recordSale(MinecraftServer s, ServerPlayer p, int items, long earned) {
+        UltimateData d = data(s); UUID id = p.getUUID();
+        d.put("quest:week:items:" + id, Long.toString(Long.parseLong(d.get("quest:week:items:" + id, "0")) + items));
+        d.put("quest:month:earned:" + id, Long.toString(Long.parseLong(d.get("quest:month:earned:" + id, "0")) + earned));
+        d.put("seasonxp:" + id, Long.toString(Long.parseLong(d.get("seasonxp:" + id, "0")) + Math.max(1, earned / 10)));
+    }
+
+    private static int seasonInfo(MinecraftServer s, ServerPlayer p) {
+        UltimateData d = data(s);
+        long xp = Long.parseLong(d.get("seasonxp:" + p.getUUID(), "0"));
+        long tier = xp / 1000;
+        msg(p, "bsbeconomy.msg.season.info", xp, tier);
+        return 1;
+    }
+
+    private static int claimSeason(MinecraftServer s, ServerPlayer p) {
+        UltimateData d = data(s); UUID id = p.getUUID();
+        long xp = Long.parseLong(d.get("seasonxp:" + id, "0"));
+        long unlocked = xp / 1000;
+        long claimed = Long.parseLong(d.get("seasonclaimed:" + id, "0"));
+        if (claimed >= unlocked) { msg(p, "bsbeconomy.msg.season.none"); return 0; }
+        long reward = 200L + (claimed + 1) * 50L;
+        EconomyData eco = EconomyManager.data(s);
+        eco.set(id, Math.addExact(eco.get(id), reward));
+        d.put("seasonclaimed:" + id, Long.toString(claimed + 1));
+        EconomyManager.sendBalance(s, p);
+        msg(p, "bsbeconomy.msg.season.claimed", claimed + 1, Money.format(reward));
+        return 1;
+    }
+
+    private static int questList(MinecraftServer s, ServerPlayer p) {
+        UltimateData d = data(s); UUID id = p.getUUID();
+        long sold = Long.parseLong(d.get("quest:week:items:" + id, "0"));
+        long earned = Long.parseLong(d.get("quest:month:earned:" + id, "0"));
+        msg(p, "bsbeconomy.msg.quest.list", Math.min(sold, 100), Math.min(earned, 10_000));
+        return 1;
+    }
+
+    private static int claimQuest(MinecraftServer s, ServerPlayer p, String period) {
+        boolean weekly = period.equalsIgnoreCase("weekly");
+        boolean monthly = period.equalsIgnoreCase("monthly");
+        if (!weekly && !monthly) { msg(p, "bsbeconomy.msg.quest.usage"); return 0; }
+        LocalDate now = LocalDate.now();
+        String stamp = weekly ? now.get(WeekFields.ISO.weekBasedYear()) + "-W" + now.get(WeekFields.ISO.weekOfWeekBasedYear()) : now.getYear() + "-" + now.getMonthValue();
+        UltimateData d = data(s); UUID id = p.getUUID();
+        String key = "questclaim:" + period.toLowerCase(Locale.ROOT) + ":" + id;
+        if (stamp.equals(d.get(key))) { msg(p, "bsbeconomy.msg.quest.already"); return 0; }
+        long progress = Long.parseLong(d.get(weekly ? "quest:week:items:" + id : "quest:month:earned:" + id, "0"));
+        long required = weekly ? 100 : 10_000;
+        if (progress < required) { msg(p, "bsbeconomy.msg.quest.incomplete", progress, required); return 0; }
+        long reward = weekly ? 500 : 2_500;
+        EconomyData eco = EconomyManager.data(s);
+        eco.set(id, Math.addExact(eco.get(id), reward));
+        d.put(key, stamp);
+        d.put(weekly ? "quest:week:items:" + id : "quest:month:earned:" + id, "0");
+        EconomyManager.sendBalance(s, p);
+        ProgressManager.addXp(s, p, weekly ? 100 : 500);
+        msg(p, "bsbeconomy.msg.quest.claimed", Money.format(reward));
+        return 1;
+    }
+
+    private static int spinWheel(MinecraftServer s, ServerPlayer p) {
+        UltimateData d = data(s);
+        long day = LocalDate.now().toEpochDay();
+        String key = "wheel:" + p.getUUID();
+        if (Long.toString(day).equals(d.get(key))) {
+            msg(p, "bsbeconomy.msg.wheel.used");
+            EconomyManager.send(p, new Packets.WheelResult(-1, 0L, false));
+            return 0;
+        }
+        boolean jackpot = RANDOM.nextInt(WheelDef.JACKPOT_ODDS) == 0;
+        int segment;
+        if (jackpot) {
+            segment = WheelDef.indexOf(WheelDef.JACKPOT);
+        } else {
+            int total = 0;
+            for (int c : WheelDef.CHANCE) total += c;
+            int roll = RANDOM.nextInt(total), acc = 0;
+            segment = 0;
+            for (int i = 0; i < WheelDef.CHANCE.length; i++) { acc += WheelDef.CHANCE[i]; if (roll < acc && WheelDef.CHANCE[i] > 0) { segment = i; break; } }
+        }
+        long prize = WheelDef.PRIZES[segment];
+        d.put(key, Long.toString(day));
+        String historyKey = "wheel:history:" + p.getUUID();
+        String history = d.get(historyKey, "");
+        String entry = LocalDate.now() + "=" + prize;
+        String[] old = history.isEmpty() ? new String[0] : history.split("\\|");
+        List<String> next = new ArrayList<>(); next.add(entry);
+        for (int i = 0; i < Math.min(9, old.length); i++) next.add(old[i]);
+        d.put(historyKey, String.join("|", next));
+        EconomyData eco = EconomyManager.data(s);
+        UltimateExpansionManager.recordBalance(s, p.getUUID(), "Wheel: +" + prize);
+        eco.set(p.getUUID(), Math.addExact(eco.get(p.getUUID()), prize));
+        EconomyManager.send(p, new Packets.WheelResult(segment, prize, jackpot));
+        EconomyManager.sendBalance(s, p); ProgressManager.addXp(s, p, 10);
+        if (jackpot) {
+            for (ServerPlayer x : s.getPlayerList().getPlayers())
+                x.sendSystemMessage(Component.translatable("bsbeconomy.msg.wheel.jackpot_broadcast", p.getName().getString(), Money.format(prize)));
+        } else {
+            msg(p, "bsbeconomy.msg.wheel.won", Money.format(prize));
+        }
+        return 1;
+    }
+
+    private static int lottoInfo(MinecraftServer s, ServerPlayer p) {
+        UltimateData d = data(s);
+        long jackpot = Long.parseLong(d.get("lotto:jackpot", Long.toString(LOTTO_START_JACKPOT)));
+        msg(p, "bsbeconomy.msg.lotto.info1", Money.format(jackpot), Money.format(LOTTO_TICKET_COST));
+        msg(p, "bsbeconomy.msg.lotto.info2");
+        String last = d.get("lotto:last_draw");
+        if (last == null || last.isEmpty()) msg(p, "bsbeconomy.msg.lotto.last_none");
+        else msg(p, "bsbeconomy.msg.lotto.last", last);
+        return 1;
+    }
+
+    private static int wheelHistory(MinecraftServer s, ServerPlayer p) {
+        String history = data(s).get("wheel:history:" + p.getUUID(), "");
+        if (history.isEmpty()) msg(p, "bsbeconomy.msg.wheel.history_empty");
+        else msg(p, "bsbeconomy.msg.wheel.history", history.replace("|", " · "));
+        return 1;
+    }
+
+    private static int lottoHistory(MinecraftServer s, ServerPlayer p) {
+        String history = data(s).get("lotto:history", "");
+        if (history.isEmpty()) msg(p, "bsbeconomy.msg.lotto.history_empty");
+        else msg(p, "bsbeconomy.msg.lotto.history", history.replace("\n", " | "));
+        return 1;
+    }
+
+    private static int lottoWinners(MinecraftServer s, ServerPlayer p) {
+        String winners = data(s).get("lotto:last_winners");
+        if (winners == null || winners.isEmpty()) msg(p, "bsbeconomy.msg.lotto.winners_none");
+        else msg(p, "bsbeconomy.msg.lotto.winners", winners);
+        return 1;
+    }
+
+    private static int lottoHelp(ServerPlayer p) {
+        msg(p, "bsbeconomy.msg.lotto.help1");
+        msg(p, "bsbeconomy.msg.lotto.help2");
+        msg(p, "bsbeconomy.msg.lotto.help3");
+        msg(p, "bsbeconomy.msg.lotto.help4");
+        return 1;
+    }
+
+    private static int buyTicket(MinecraftServer s, ServerPlayer p, int chosenNumber) {
+        UltimateData d = data(s); EconomyData eco = EconomyManager.data(s); long balance = eco.get(p.getUUID());
+        if (balance < LOTTO_TICKET_COST) { msg(p, "bsbeconomy.msg.lotto.not_enough", Money.format(LOTTO_TICKET_COST)); return 0; }
+        int number = chosenNumber == 0 ? RANDOM.nextInt(49) + 1 : chosenNumber;
+        eco.set(p.getUUID(), balance - LOTTO_TICKET_COST);
+        long jackpot = Long.parseLong(d.get("lotto:jackpot", Long.toString(LOTTO_START_JACKPOT)));
+        d.put("lotto:jackpot", Long.toString(Math.addExact(jackpot, LOTTO_TICKET_COST)));
+        String key = "lotto:tickets:" + p.getUUID();
+        d.put(key, d.get(key, "") + number + ",");
+        EconomyManager.sendBalance(s, p);
+        msg(p, "bsbeconomy.msg.lotto.bought", number);
+        return 1;
+    }
+
+    private static void tickWeeklyLotto(MinecraftServer s) {
+        LocalDate now = LocalDate.now();
+        String week = now.get(WeekFields.ISO.weekBasedYear()) + "-W" + now.get(WeekFields.ISO.weekOfWeekBasedYear());
+        UltimateData d = data(s); String last = d.get("lotto:last_week", "");
+        if (last.isEmpty()) { d.put("lotto:last_week", week); return; }
+        if (!last.equals(week)) {
+            boolean tickets = d.entries().keySet().stream().anyMatch(k -> k.startsWith("lotto:tickets:"));
+            d.put("lotto:last_week", week);
+            if (tickets) drawLotto(s);
+            else d.put("lotto:last_draw", now + " - 0 tickets");
+        }
+    }
+
+    private static int drawLotto(MinecraftServer s) {
+        UltimateData d = data(s); int winning = RANDOM.nextInt(49) + 1; List<UUID> winners = new ArrayList<>();
+        for (var ticketEntry : d.entries().entrySet()) {
+            if (!ticketEntry.getKey().startsWith("lotto:tickets:")) continue;
+            for (String ticket : ticketEntry.getValue().split(",")) {
+                if (ticket.equals(Integer.toString(winning))) {
+                    try { winners.add(UUID.fromString(ticketEntry.getKey().substring("lotto:tickets:".length()))); } catch (IllegalArgumentException ignored) {}
+                    break;
                 }
             }
-            d.put(base + ":next", Long.toString(now + number(d.get(base + ":period", "36000"), 36000)));
         }
-    }
-
-    // ---------------- Admin ----------------
-    static void recordBalance(MinecraftServer s, UUID u, String reason) {
-        UltimateData d = data(s); String key = P + "audit:" + id(u);
-        String old = d.get(key, ""); String entry = Instant.now().toString() + "|" + EconomyManager.data(s).get(u) + "|" + reason;
-        d.put(key, (old.isEmpty() ? entry : old + "\n" + entry));
-    }
-
-    private static int adminWarn(MinecraftServer s, ServerPlayer admin, ServerPlayer target, String reason) {
-        UltimateData d = data(s); String k = P + "warn:" + id(target.getUUID());
-        String old = d.get(k, ""); String entry = Instant.now() + " · " + admin.getName().getString() + " · " + reason;
-        d.put(k, old.isEmpty() ? entry : old + "\n" + entry);
-        msg(admin, "bsbeconomy.msg.admin.warn_saved", target.getName().getString());
-        msg(target, "bsbeconomy.msg.admin.warn_received", reason);
-        return 1;
-    }
-
-    private static int adminRollback(MinecraftServer s, ServerPlayer admin, ServerPlayer target, long balance) {
-        recordBalance(s, target.getUUID(), "Admin rollback");
-        EconomyManager.data(s).set(target.getUUID(), balance);
-        EconomyManager.sendBalance(s, target);
-        msg(admin, "bsbeconomy.msg.admin.balance_set", target.getName().getString(), Money.format(balance));
-        msg(target, "bsbeconomy.msg.admin.balance_adjusted");
-        return 1;
-    }
-
-    private static int adminHistory(MinecraftServer s, ServerPlayer admin, ServerPlayer target) {
-        String history = data(s).get(P + "audit:" + id(target.getUUID()), "");
-        if (history.isEmpty()) msg(admin, "bsbeconomy.msg.admin.history_empty");
-        else msg(admin, "bsbeconomy.msg.admin.history", history.replace('\n', ';'));
-        return 1;
-    }
-
-    private static int announce(MinecraftServer s, String text) {
-        for (ServerPlayer p : s.getPlayerList().getPlayers()) {
-            p.sendSystemMessage(Component.translatable("bsbeconomy.chat.prefix", Component.literal(text)));
+        long jackpot = Long.parseLong(d.get("lotto:jackpot", Long.toString(LOTTO_START_JACKPOT)));
+        String outcome = LocalDate.now() + " - #" + winning + " (" + winners.size() + ")";
+        if (!winners.isEmpty()) {
+            long share = jackpot / winners.size(); EconomyData eco = EconomyManager.data(s);
+            for (UUID winnerId : winners) {
+                eco.set(winnerId, Math.addExact(eco.get(winnerId), share));
+                ServerPlayer online = s.getPlayerList().getPlayer(winnerId);
+                if (online != null) { EconomyManager.sendBalance(s, online); msg(online, "bsbeconomy.msg.lotto.won", winning, Money.format(share)); }
+            }
+            d.put("lotto:jackpot", Long.toString(LOTTO_START_JACKPOT));
         }
+        d.put("lotto:last_draw", outcome);
+        if (!winners.isEmpty()) {
+            List<String> winnerNames = new ArrayList<>();
+            for (UUID winnerId : winners) {
+                ServerPlayer onlineWinner = s.getPlayerList().getPlayer(winnerId);
+                winnerNames.add(onlineWinner != null ? onlineWinner.getName().getString() : winnerId.toString());
+            }
+            d.put("lotto:last_winners", String.join(", ", winnerNames));
+        } else {
+            d.remove("lotto:last_winners");
+        }
+        String oldHistory = d.get("lotto:history", "");
+        d.put("lotto:history", outcome + (oldHistory.isEmpty() ? "" : "\n" + oldHistory));
+        for (ServerPlayer online : s.getPlayerList().getPlayers()) {
+            msg(online, winners.isEmpty() ? "bsbeconomy.msg.lotto.draw_none" : "bsbeconomy.msg.lotto.draw_win", winning, winners.size());
+        }
+        for (String key : new ArrayList<>(d.entries().keySet())) if (key.startsWith("lotto:tickets:")) d.remove(key);
         return 1;
     }
 
-    private static int adminBackup(MinecraftServer s, ServerPlayer admin) {
-        UltimateData d = data(s); String stamp = Long.toString(System.currentTimeMillis());
-        for (ServerPlayer p : s.getPlayerList().getPlayers()) d.put(P + "backup:" + stamp + ":" + id(p.getUUID()), Long.toString(EconomyManager.data(s).get(p.getUUID())));
-        d.put(P + "backup:last", stamp);
-        msg(admin, "bsbeconomy.msg.admin.snapshot", s.getPlayerList().getPlayerCount(), stamp);
-        return 1;
+    // ------------------------------------------------------------------ Combat / Homes / Admin-Teleport / Minispiel
+
+    private static String colorKey(UUID id, String name) { return "homecolor:" + id + ":" + name.toLowerCase(Locale.ROOT); }
+
+    public static boolean inCombat(ServerPlayer p) {
+        Long until = COMBAT_UNTIL.get(p.getUUID());
+        return until != null && until > System.currentTimeMillis();
     }
 
-    // ---------------- Events ----------------
-    private static int bossStart(MinecraftServer s, ServerPlayer p, long reward) {
-        UltimateData d = data(s); d.put(P + "boss:active", "1"); d.put(P + "boss:reward", Long.toString(reward)); d.put(P + "boss:participants", "");
-        for (ServerPlayer x : s.getPlayerList().getPlayers()) msg(x, "bsbeconomy.msg.event.boss_started");
-        return 1;
+    public static int combatSeconds(ServerPlayer p) {
+        Long until = COMBAT_UNTIL.get(p.getUUID());
+        return until == null ? 0 : (int) Math.max(0L, (until - System.currentTimeMillis() + 999L) / 1000L);
     }
 
-    private static int bossJoin(MinecraftServer s, ServerPlayer p) {
+    /** Kampf = der Spieler hat Schaden genommen (Gegner, Mobs, Explosionen). */
+    private static void tickCombat(MinecraftServer server) {
+        long now = System.currentTimeMillis();
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            float hp = p.getHealth();
+            Float last = LAST_HEALTH.put(p.getUUID(), hp);
+            if (last != null && hp < last - 0.01f && !p.isSpectator()) COMBAT_UNTIL.put(p.getUUID(), now + COMBAT_MS);
+        }
+        LAST_HEALTH.keySet().removeIf(id -> server.getPlayerList().getPlayer(id) == null);
+    }
+
+    private static String sanitizeName(String raw) {
+        String n = raw == null ? "" : raw.trim().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_-]", "");
+        return n.length() > 16 ? n.substring(0, 16) : n;
+    }
+
+    private static List<String> homeNames(MinecraftServer s, UUID id) {
+        String prefix = "home:" + id + ":";
+        return data(s).entries().keySet().stream().filter(k -> k.startsWith(prefix)).map(k -> k.substring(prefix.length())).sorted().toList();
+    }
+
+    public static void sendHomes(MinecraftServer s, ServerPlayer p) {
         UltimateData d = data(s);
-        if (!"1".equals(d.get(P + "boss:active", "0"))) { msg(p, "bsbeconomy.msg.event.boss_none"); return 0; }
-        String k = P + "boss:participants"; List<String> ids = new ArrayList<>();
-        if (!d.get(k, "").isBlank()) ids.addAll(java.util.Arrays.asList(d.get(k, "").split(",")));
-        if (!ids.contains(id(p.getUUID()))) ids.add(id(p.getUUID()));
-        d.put(k, String.join(",", ids));
-        msg(p, "bsbeconomy.msg.event.boss_joined"); return 1;
-    }
-
-    private static int bossFinish(MinecraftServer s, ServerPlayer admin) {
-        UltimateData d = data(s);
-        if (!"1".equals(d.get(P + "boss:active", "0"))) { msg(admin, "bsbeconomy.msg.event.boss_none_active"); return 0; }
-        long reward = number(d.get(P + "boss:reward", "0"), 0);
-        String[] ids = d.get(P + "boss:participants", "").split(",");
-        int count = 0;
-        for (String raw : ids) {
+        List<Packets.HomeEntry> list = new ArrayList<>();
+        for (String name : homeNames(s, p.getUUID())) {
+            String value = d.get(homeKey(p.getUUID(), name));
+            if (value == null) continue;
             try {
-                UUID u = UUID.fromString(raw); EconomyData eco = EconomyManager.data(s);
-                eco.set(u, eco.get(u) + reward);
-                ServerPlayer online = s.getPlayerList().getPlayer(u);
-                if (online != null) { EconomyManager.sendBalance(s, online); msg(online, "bsbeconomy.msg.event.boss_reward", Money.format(reward)); }
-                count++;
-            } catch (Exception ignored) {}
+                String[] a = value.split("\\|");
+                int color = Integer.parseInt(d.get(colorKey(p.getUUID(), name), "0"));
+                list.add(new Packets.HomeEntry(name, color, (int) Math.floor(Double.parseDouble(a[1])), (int) Math.floor(Double.parseDouble(a[2])), (int) Math.floor(Double.parseDouble(a[3])), a[0]));
+            } catch (Exception ignored) { /* kaputter Eintrag wird uebersprungen */ }
         }
-        d.put(P + "boss:active", "0");
-        msg(admin, "bsbeconomy.msg.event.boss_finished", count); return 1;
+        EconomyManager.send(p, new Packets.HomeSync(list, combatSeconds(p), p.isSpectator() && SPECTATE_RETURN.containsKey(p.getUUID())));
     }
 
-    private static int treasureStart(MinecraftServer s, ServerPlayer admin, String hint) {
-        UltimateData d = data(s);
-        d.put(P + "treasure:hint", hint);
-        d.put(P + "treasure:dimension", admin.level().dimension().identifier().toString());
-        d.put(P + "treasure:x", Double.toString(admin.getX() + 0.5));
-        d.put(P + "treasure:y", Double.toString(admin.getY()));
-        d.put(P + "treasure:z", Double.toString(admin.getZ() + 0.5));
-        d.put(P + "treasure:code", UUID.randomUUID().toString().substring(0, 8));
-        for (ServerPlayer p : s.getPlayerList().getPlayers()) msg(p, "bsbeconomy.msg.event.treasure_started", hint);
-        return 1;
+    private static void registerReceivers() {
+        ServerPlayNetworking.registerGlobalReceiver(Packets.WheelSpin.TYPE, (payload, context) -> spinWheel(context.server(), context.player()));
+        ServerPlayNetworking.registerGlobalReceiver(Packets.HomeSave.TYPE, (payload, context) -> {
+            MinecraftServer s = context.server(); ServerPlayer p = context.player();
+            String name = sanitizeName(payload.name());
+            if (name.isEmpty()) {
+                List<String> have = homeNames(s, p.getUUID());
+                for (int i = 1; i <= MAX_HOMES + 1 && name.isEmpty(); i++) if (!have.contains("home" + i) && !have.contains("haus" + i)) name = "home" + i;
+                if (name.isEmpty()) name = "home" + (MAX_HOMES + 1);
+            }
+            if (p.isSpectator()) { msg(p, "bsbeconomy.msg.home.spectator"); return; }
+            setHome(s, p, name);
+        });
+        ServerPlayNetworking.registerGlobalReceiver(Packets.HomeTeleport.TYPE, (payload, context) -> teleportHome(context.server(), context.player(), sanitizeName(payload.name())));
+        ServerPlayNetworking.registerGlobalReceiver(Packets.HomeDelete.TYPE, (payload, context) -> deleteHome(context.server(), context.player(), sanitizeName(payload.name())));
+        ServerPlayNetworking.registerGlobalReceiver(Packets.HomeColor.TYPE, (payload, context) -> {
+            String name = sanitizeName(payload.name());
+            if (data(context.server()).get(homeKey(context.player().getUUID(), name)) == null) return;
+            int c = Math.max(0, Math.min(7, payload.color()));
+            data(context.server()).put(colorKey(context.player().getUUID(), name), Integer.toString(c));
+            sendHomes(context.server(), context.player());
+        });
+        ServerPlayNetworking.registerGlobalReceiver(Packets.AdminTeleport.TYPE, (payload, context) -> adminTeleport(context.server(), context.player(), payload.target()));
+        ServerPlayNetworking.registerGlobalReceiver(Packets.SpectateExit.TYPE, (payload, context) -> spectateExit(context.server(), context.player()));
+        ServerPlayNetworking.registerGlobalReceiver(Packets.MiniGameScore.TYPE, (payload, context) -> miniGameScore(context.server(), context.player(), payload.game(), payload.score()));
     }
 
-    private static int treasureCode(MinecraftServer s, ServerPlayer admin) {
-        String code = data(s).get(P + "treasure:code");
-        if (code == null) msg(admin, "bsbeconomy.msg.event.treasure_none");
-        else msg(admin, "bsbeconomy.msg.event.treasure_code", code);
-        return 1;
-    }
-
-    private static int treasureClaim(MinecraftServer s, ServerPlayer p, String submitted) {
-        UltimateData d = data(s); String code = d.get(P + "treasure:code");
-        if (code == null) { msg(p, "bsbeconomy.msg.event.treasure_none"); return 0; }
-        if (!code.equalsIgnoreCase(submitted)) { msg(p, "bsbeconomy.msg.event.treasure_wrong_code"); return 0; }
-        String dim = d.get(P + "treasure:dimension", "");
-        double x = number(d.get(P + "treasure:x", "0"), 0), y = number(d.get(P + "treasure:y", "0"), 0), z = number(d.get(P + "treasure:z", "0"), 0);
-        if (!p.level().dimension().identifier().toString().equals(dim) || p.distanceToSqr(x, y, z) > 9.0) {
-            msg(p, "bsbeconomy.msg.event.treasure_too_far"); return 0;
+    /** Nur Admin/Owner: ohne Genehmigung zum Spieler und danach in den Zuschauermodus. Rang wird serverseitig geprueft. */
+    private static void adminTeleport(MinecraftServer s, ServerPlayer admin, UUID targetId) {
+        if (SocialManager.rank(s, admin.getUUID()) < 1) return;
+        ServerPlayer target = s.getPlayerList().getPlayer(targetId);
+        if (target == null) { EconomyManager.notifyTr(admin, "bsbeconomy.notify.title.admin", "bsbeconomy.notify.player_not_online"); return; }
+        if (target == admin) return;
+        if (!SPECTATE_RETURN.containsKey(admin.getUUID())) {
+            SPECTATE_RETURN.put(admin.getUUID(), pos(admin));
+            SPECTATE_WAS_CREATIVE.put(admin.getUUID(), admin.isCreative());
         }
-        long reward = 1000; EconomyData eco = EconomyManager.data(s);
-        eco.set(p.getUUID(), eco.get(p.getUUID()) + reward);
+        ServerLevel level = (ServerLevel) target.level();
+        admin.teleportTo(level, target.getX(), target.getY(), target.getZ(), Set.<Relative>of(), target.getYRot(), target.getXRot(), true);
+        admin.setGameMode(GameType.SPECTATOR);
+        EconomyManager.notifyTr(admin, "bsbeconomy.notify.title.spectate", "bsbeconomy.notify.spectate_start", target.getName().getString());
+        sendHomes(s, admin);
+        BSBEconomy.LOGGER.info("Admin-Teleport: {} -> {}", admin.getName().getString(), target.getName().getString());
+    }
+
+    private static void spectateExit(MinecraftServer s, ServerPlayer p) {
+        String back = SPECTATE_RETURN.remove(p.getUUID());
+        Boolean creative = SPECTATE_WAS_CREATIVE.remove(p.getUUID());
+        if (back == null) return;
+        try {
+            String[] a = back.split("\\|");
+            ServerLevel level = s.getLevel(ResourceKey.create(Registries.DIMENSION, Identifier.parse(a[0])));
+            if (level != null) p.teleportTo(level, Double.parseDouble(a[1]), Double.parseDouble(a[2]), Double.parseDouble(a[3]), Set.<Relative>of(), Float.parseFloat(a[4]), Float.parseFloat(a[5]), true);
+        } catch (Exception ignored) { /* bleibt am aktuellen Ort */ }
+        p.setGameMode(Boolean.TRUE.equals(creative) ? GameType.CREATIVE : GameType.SURVIVAL);
+        EconomyManager.notifyTr(p, "bsbeconomy.notify.title.spectate", "bsbeconomy.notify.spectate_end");
+        sendHomes(s, p);
+    }
+
+    /** Kleine, begrenzte Belohnung fuer das Minispiel (Cooldown und Obergrenze serverseitig). */
+    private static void miniGameScore(MinecraftServer s, ServerPlayer p, int game, int score) {
+        if (score <= 0) return;
+        long now = System.currentTimeMillis();
+        Long last = MINIGAME_LAST.get(p.getUUID());
+        if (last != null && now - last < MINIGAME_COOLDOWN_MS) {
+            long wait = (MINIGAME_COOLDOWN_MS - (now - last) + 999L) / 1000L;
+            EconomyManager.notifyTr(p, "bsbeconomy.notify.title.minigame", "bsbeconomy.notify.minigame_cooldown", wait);
+            return;
+        }
+        long reward = Math.min(MINIGAME_MAX_REWARD, Math.max(1L, score / 2L));
+        MINIGAME_LAST.put(p.getUUID(), now);
+        EconomyData eco = EconomyManager.data(s);
+        UltimateExpansionManager.recordBalance(s, p.getUUID(), "Minigame: +" + reward);
+        eco.set(p.getUUID(), Math.addExact(eco.get(p.getUUID()), reward));
         EconomyManager.sendBalance(s, p);
-        d.remove(P + "treasure:code"); d.remove(P + "treasure:hint"); d.remove(P + "treasure:dimension");
-        d.remove(P + "treasure:x"); d.remove(P + "treasure:y"); d.remove(P + "treasure:z");
-        msg(p, "bsbeconomy.msg.event.treasure_found", Money.format(reward)); return 1;
-    }
-
-    private static int tournamentJoin(MinecraftServer s, ServerPlayer p) {
-        data(s).put(P + "tournament:joined:" + id(p.getUUID()), "1");
-        msg(p, "bsbeconomy.msg.event.tournament_joined"); return 1;
-    }
-
-    private static int tournamentScore(MinecraftServer s, ServerPlayer p, long points) {
-        UltimateData d = data(s); String k = P + "tournament:score:" + id(p.getUUID());
-        d.put(k, Long.toString(number(d.get(k, "0"), 0) + points));
-        msg(p, "bsbeconomy.msg.event.tournament_points", points); return 1;
-    }
-
-    private static int tournamentTop(MinecraftServer s, ServerPlayer p) {
-        UltimateData d = data(s);
-        List<Map.Entry<String, String>> scores = d.entries().entrySet().stream()
-                .filter(e -> e.getKey().startsWith(P + "tournament:score:"))
-                .sorted((a, b) -> Long.compare(number(b.getValue(), 0), number(a.getValue(), 0))).limit(10).toList();
-        msg(p, "bsbeconomy.msg.event.tournament_top");
-        int rank = 1;
-        for (var e : scores) {
-            String uuid = e.getKey().substring((P + "tournament:score:").length());
-            ServerPlayer online = s.getPlayerList().getPlayer(UUID.fromString(uuid));
-            String name = online != null ? online.getName().getString() : uuid.substring(0, 8);
-            msg(p, "bsbeconomy.msg.event.tournament_row", rank++, name, e.getValue());
-        }
-        return 1;
-    }
-
-    private static int tournamentReset(MinecraftServer s, ServerPlayer p) {
-        UltimateData d = data(s);
-        for (String k : d.entries().keySet().stream().filter(x -> x.startsWith(P + "tournament:")).toList()) d.remove(k);
-        msg(p, "bsbeconomy.msg.event.tournament_reset"); return 1;
+        ProgressManager.addXp(s, p, 5);
+        EconomyManager.notifyTr(p, "bsbeconomy.notify.title.minigame", "bsbeconomy.notify.minigame_reward", score, Money.format(reward));
     }
 }
