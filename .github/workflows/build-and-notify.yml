@@ -24,9 +24,11 @@ jobs:
           java-version: '25'
           distribution: 'temurin'
 
-      # 3. Compile project with Gradle
+      # 3. Compile project with Gradle & dynamic version (1.0.0, 2.0.0, 3.0.0...)
       - name: Build with Gradle
-        run: gradle build
+        env:
+          BUILD_NUM: ${{ github.run_number }}
+        run: gradle build -Pmod_version="${BUILD_NUM}.0.0"
 
       # 4. Find Mod-JAR (excluding plain/sources) & zip for Discord
       - name: Find and zip JAR
@@ -34,11 +36,11 @@ jobs:
         run: |
           JAR_FILE=$(find build/libs -name "*.jar" ! -name "*-plain.jar" ! -name "*-sources.jar" | head -n 1)
           BASE_NAME=$(basename "$JAR_FILE" .jar)
-          DATE=$(date +'%Y-%m-%d_%H-%M')
-          ZIP_NAME="${BASE_NAME}_${DATE}.zip"
+          ZIP_NAME="${BASE_NAME}.zip"
           zip -j "$ZIP_NAME" "$JAR_FILE"
           echo "jar_path=$JAR_FILE" >> $GITHUB_OUTPUT
           echo "zip_name=$ZIP_NAME" >> $GITHUB_OUTPUT
+          echo "release_name=$BASE_NAME" >> $GITHUB_OUTPUT
 
       # 5. Automatic release upload to CurseForge with Fabric API
       - name: Publish to CurseForge
@@ -47,6 +49,7 @@ jobs:
         with:
           curseforge-id: 1863618
           curseforge-token: ${{ secrets.CURSEFORGE_TOKEN }}
+          name: ${{ steps.zip_step.outputs.release_name }}
           files: ${{ steps.zip_step.outputs.jar_path }}
           version-type: release
           loaders: fabric
@@ -61,9 +64,10 @@ jobs:
           WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK }}
           COMMIT_MSG: ${{ github.event.head_commit.message }}
           ZIP_NAME: ${{ steps.zip_step.outputs.zip_name }}
+          RELEASE_NAME: ${{ steps.zip_step.outputs.release_name }}
         run: |
           curl -X POST "$WEBHOOK_URL" \
-            -F "payload_json={\"content\": \"🚀 **New build ready & uploaded to CurseForge!**\n**File:** \`$ZIP_NAME\`\n**Changes:** $COMMIT_MSG\"}" \
+            -F "payload_json={\"content\": \"🚀 **New build (\`$RELEASE_NAME\`) ready & uploaded to CurseForge!**\n**File:** \`$ZIP_NAME\`\n**Changes:** $COMMIT_MSG\"}" \
             -F "file=@$ZIP_NAME"
 
       # 6b. On failure: Send warning + direct log link to Discord error channel
