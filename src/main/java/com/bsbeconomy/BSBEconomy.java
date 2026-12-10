@@ -24,6 +24,7 @@ public class BSBEconomy implements ModInitializer {
         ModConfig.load();
         Packets.registerTypes();
         EconomyManager.init();
+        WheelManager.init();
         SocialManager.init();
         UltimateManager.init();
         UltimateExpansionManager.init();
