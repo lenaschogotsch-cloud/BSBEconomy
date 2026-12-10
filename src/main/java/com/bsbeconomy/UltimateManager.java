@@ -2,7 +2,6 @@ package com.bsbeconomy;
 
 import java.util.UUID;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 
 /**
@@ -47,7 +46,5 @@ public final class UltimateManager {
         } catch (NumberFormatException ignored) {
             return 0L;
         }
-    }
-}
     }
 }
