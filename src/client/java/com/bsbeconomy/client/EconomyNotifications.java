@@ -48,8 +48,7 @@ public final class EconomyNotifications {
     }
 
     private static String fit(Font font, String value, int width) {
-        String s = value == null ? "" : value.replace('
-', ' ').trim();
+        String s = value == null ? "" : value.replace('\n', ' ').trim();
         if (font.width(s) <= width) return s;
         while (s.length() > 1 && font.width(s + "..") > width) s = s.substring(0, s.length() - 1);
         return s + "..";
@@ -57,16 +56,12 @@ public final class EconomyNotifications {
 
     private static List<String> wrap(Font font, String raw, int maxWidth) {
         List<String> out = new ArrayList<>();
-        String normalized = raw == null ? "" : raw.replace("
-", "
-").replace('', '
-').trim();
+        String normalized = raw == null ? "" : raw.replace("\r\n", "\n").replace('\r', '\n').trim();
         if (normalized.isEmpty()) {
             out.add("");
             return out;
         }
-        for (String paragraph : normalized.split("
-")) {
+        for (String paragraph : normalized.split("\n")) {
             String p = paragraph.trim();
             if (p.isEmpty()) {
                 out.add("");
