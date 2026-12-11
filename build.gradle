@@ -11,7 +11,10 @@ base {
 }
 
 repositories {
-    // Fabric Loom konfiguriert die benoetigten Minecraft-/Fabric-Repositories.
+    // Use a Maven Central mirror before Central so transient Central 429s do not
+    // fail the dependency resolution during CI builds.
+    maven { url = 'https://maven-central.storage-download.googleapis.com/maven2/' }
+    mavenCentral()
 }
 
 loom {

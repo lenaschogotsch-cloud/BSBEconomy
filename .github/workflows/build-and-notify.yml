@@ -36,7 +36,18 @@ jobs:
       - name: Build with Gradle
         env:
           BUILD_NUM: ${{ github.run_number }}
-        run: gradle build -Pmod_version="${BUILD_NUM}.0.0"
+        run: |
+          for attempt in 1 2 3; do
+            echo "Build attempt ${attempt}/3"
+            if gradle build -Pmod_version="${BUILD_NUM}.0.0"; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              gradle --stop || true
+              sleep $((attempt * 15))
+            fi
+          done
+          exit 1
 
       # 4. Find Mod-JAR (excluding plain/sources) & zip for Discord
       - name: Find and zip JAR
@@ -74,8 +85,9 @@ jobs:
           ZIP_NAME: ${{ steps.zip_step.outputs.zip_name }}
           RELEASE_NAME: ${{ steps.zip_step.outputs.release_name }}
         run: |
+          PAYLOAD_JSON=$(python3 -c 'import json, os; print(json.dumps({"content": "🚀 **New build (`%s`) ready & uploaded to CurseForge!**\n**File:** `%s`\n**Changes:** %s" % (os.environ["RELEASE_NAME"], os.environ["ZIP_NAME"], os.environ["COMMIT_MSG"])}))')
           curl -X POST "$WEBHOOK_URL" \
-            -F "payload_json={\"content\": \"🚀 **New build (\`$RELEASE_NAME\`) ready & uploaded to CurseForge!**\n**File:** \`$ZIP_NAME\`\n**Changes:** $COMMIT_MSG\"}" \
+            -F "payload_json=$PAYLOAD_JSON" \
             -F "file=@$ZIP_NAME"
 
       # 6b. On failure: Send warning + direct log link to Discord error channel
@@ -86,6 +98,23 @@ jobs:
           COMMIT_MSG: ${{ github.event.head_commit.message }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          curl -X POST "$ERROR_WEBHOOK" \
-            -H "Content-Type: application/json" \
-            -d "{\"content\": \"❌ **Build or upload failed!**\n**Changes:** $COMMIT_MSG\n**Logs & Restart:** $RUN_URL\"}"
+          python3 - <<'PY'
+          import json
+          import os
+          import urllib.request
+
+          payload = {
+              "content": (
+                  "❌ **Build or upload failed!**\n"
+                  f"**Changes:** {os.environ['COMMIT_MSG']}\n"
+                  f"**Logs & Restart:** {os.environ['RUN_URL']}"
+              )
+          }
+          request = urllib.request.Request(
+              os.environ["ERROR_WEBHOOK"],
+              data=json.dumps(payload).encode("utf-8"),
+              headers={"Content-Type": "application/json"},
+              method="POST",
+          )
+          urllib.request.urlopen(request, timeout=30).read()
+          PY
