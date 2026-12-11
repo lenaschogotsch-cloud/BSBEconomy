@@ -49,7 +49,7 @@ public final class EconomyManager {
         try {
             ServerPlayNetworking.send(player, payload);
         } catch (Exception e) {
-            // Spieler hat die Mod nicht installiert oder ist gerade getrennt: ignorieren.
+            // Spieler hat die Mod nicht installiert oder ist gerade getrennt
         }
     }
 
@@ -63,10 +63,11 @@ public final class EconomyManager {
 
     public static void sendBalance(MinecraftServer server, ServerPlayer player) {
         send(player, new Packets.BalanceSync(data(server).get(player.getUUID()), ModConfig.displayName));
+        GuildManager.syncAllGuilds(server);
     }
 
     public static void sendSync(MinecraftServer server, ServerPlayer player) {
-        sendBalance(server, player);
+        send(player, new Packets.BalanceSync(data(server).get(player.getUUID()), ModConfig.displayName));
 
         List<Packets.PlayerEntry> list = new ArrayList<>();
         for (ServerPlayer other : server.getPlayerList().getPlayers()) {
@@ -79,12 +80,17 @@ public final class EconomyManager {
         ShopManager.sendShop(player);
         ProgressManager.sendProgress(server, player);
         SocialManager.sendSocial(server, player);
+        GuildManager.sendGuildSync(server, player);
         MarketManager.send(player);
         UltimateManager.sendHomes(server, player);
         LiveMapManager.sendMapSync(server, player);
     }
 
     public static void pay(MinecraftServer server, ServerPlayer from, UUID targetId, long amount) {
+        if (GuildManager.isJailed(server, from.getUUID())) {
+            notifyTr(from, "bsbeconomy.notify.title.prison", "bsbeconomy.notify.prison_locked");
+            return;
+        }
         if (amount <= 0 || amount > MAX_PAYMENT) {
             notifyTr(from, "bsbeconomy.notify.title.pay_failed", "bsbeconomy.notify.pay_invalid");
             return;
@@ -122,6 +128,5 @@ public final class EconomyManager {
         BSBEconomy.LOGGER.info("Payment: {} -> {}: {}", fromName, toName, amount);
         ProgressManager.onPaid(server, from, amount);
         ProgressManager.checkAchievements(server, to);
-        sendBalance(server, to);
     }
 }

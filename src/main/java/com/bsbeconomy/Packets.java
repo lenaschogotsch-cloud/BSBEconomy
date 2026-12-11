@@ -93,11 +93,7 @@ public final class Packets {
                 ByteBufCodecs.VAR_LONG, BalanceSync::balance,
                 ByteBufCodecs.STRING_UTF8, BalanceSync::displayName,
                 BalanceSync::new);
-
-        @Override
-        public Type<? extends CustomPacketPayload> type() {
-            return TYPE;
-        }
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
     public record PlayerList(List<PlayerEntry> players) implements CustomPacketPayload {
@@ -105,11 +101,7 @@ public final class Packets {
         public static final StreamCodec<RegistryFriendlyByteBuf, PlayerList> CODEC = StreamCodec.composite(
                 PlayerEntry.CODEC.apply(ByteBufCodecs.list()), PlayerList::players,
                 PlayerList::new);
-
-        @Override
-        public Type<? extends CustomPacketPayload> type() {
-            return TYPE;
-        }
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
     public record ShopSync(List<ShopEntry> entries) implements CustomPacketPayload {
@@ -117,11 +109,7 @@ public final class Packets {
         public static final StreamCodec<RegistryFriendlyByteBuf, ShopSync> CODEC = StreamCodec.composite(
                 ShopEntry.CODEC.apply(ByteBufCodecs.list()), ShopSync::entries,
                 ShopSync::new);
-
-        @Override
-        public Type<? extends CustomPacketPayload> type() {
-            return TYPE;
-        }
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
     public record ProgressSync(int level, long xp, long xpNeeded, int streak, boolean canClaim, long nextReward)
@@ -135,11 +123,7 @@ public final class Packets {
                 ByteBufCodecs.BOOL, ProgressSync::canClaim,
                 ByteBufCodecs.VAR_LONG, ProgressSync::nextReward,
                 ProgressSync::new);
-
-        @Override
-        public Type<? extends CustomPacketPayload> type() {
-            return TYPE;
-        }
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
     public record AchievementSync(List<String> unlocked) implements CustomPacketPayload {
@@ -147,11 +131,7 @@ public final class Packets {
         public static final StreamCodec<RegistryFriendlyByteBuf, AchievementSync> CODEC = StreamCodec.composite(
                 ByteBufCodecs.STRING_UTF8.apply(ByteBufCodecs.list()), AchievementSync::unlocked,
                 AchievementSync::new);
-
-        @Override
-        public Type<? extends CustomPacketPayload> type() {
-            return TYPE;
-        }
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
     public record Notify(Component title, Component message) implements CustomPacketPayload {
@@ -160,11 +140,7 @@ public final class Packets {
                 ComponentSerialization.TRUSTED_STREAM_CODEC, Notify::title,
                 ComponentSerialization.TRUSTED_STREAM_CODEC, Notify::message,
                 Notify::new);
-
-        @Override
-        public Type<? extends CustomPacketPayload> type() {
-            return TYPE;
-        }
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
     // ================= Client -> Server =================
@@ -173,11 +149,7 @@ public final class Packets {
         public static final RequestSync INSTANCE = new RequestSync();
         public static final Type<RequestSync> TYPE = new Type<>(BSBEconomy.id("request_sync"));
         public static final StreamCodec<RegistryFriendlyByteBuf, RequestSync> CODEC = StreamCodec.unit(INSTANCE);
-
-        @Override
-        public Type<? extends CustomPacketPayload> type() {
-            return TYPE;
-        }
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
     public record PayRequest(UUID target, long amount) implements CustomPacketPayload {
@@ -186,11 +158,7 @@ public final class Packets {
                 UUIDUtil.STREAM_CODEC, PayRequest::target,
                 ByteBufCodecs.VAR_LONG, PayRequest::amount,
                 PayRequest::new);
-
-        @Override
-        public Type<? extends CustomPacketPayload> type() {
-            return TYPE;
-        }
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
     public record BuyRequest(String item, int amount) implements CustomPacketPayload {
@@ -199,39 +167,26 @@ public final class Packets {
                 ByteBufCodecs.STRING_UTF8, BuyRequest::item,
                 ByteBufCodecs.VAR_INT, BuyRequest::amount,
                 BuyRequest::new);
-
-        @Override
-        public Type<? extends CustomPacketPayload> type() {
-            return TYPE;
-        }
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
-    /** amount = -1 bedeutet "alles verkaufen". */
     public record SellRequest(String item, int amount) implements CustomPacketPayload {
         public static final Type<SellRequest> TYPE = new Type<>(BSBEconomy.id("sell_request"));
         public static final StreamCodec<RegistryFriendlyByteBuf, SellRequest> CODEC = StreamCodec.composite(
                 ByteBufCodecs.STRING_UTF8, SellRequest::item,
                 ByteBufCodecs.VAR_INT, SellRequest::amount,
                 SellRequest::new);
-
-        @Override
-        public Type<? extends CustomPacketPayload> type() {
-            return TYPE;
-        }
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
     public record ClaimDaily() implements CustomPacketPayload {
         public static final ClaimDaily INSTANCE = new ClaimDaily();
         public static final Type<ClaimDaily> TYPE = new Type<>(BSBEconomy.id("claim_daily"));
         public static final StreamCodec<RegistryFriendlyByteBuf, ClaimDaily> CODEC = StreamCodec.unit(INSTANCE);
-
-        @Override
-        public Type<? extends CustomPacketPayload> type() {
-            return TYPE;
-        }
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
-    // ---- Soziales / TPA / Admin: Server -> Client
+    // ---- Soziales / TPA / Admin
 
     public record SocialSync(List<FriendEntry> friends, List<PlayerEntry> ignored) implements CustomPacketPayload {
         public static final Type<SocialSync> TYPE = new Type<>(BSBEconomy.id("social_sync"));
@@ -239,11 +194,7 @@ public final class Packets {
                 FriendEntry.CODEC.apply(ByteBufCodecs.list()), SocialSync::friends,
                 PlayerEntry.CODEC.apply(ByteBufCodecs.list()), SocialSync::ignored,
                 SocialSync::new);
-
-        @Override
-        public Type<? extends CustomPacketPayload> type() {
-            return TYPE;
-        }
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
     public record RankSync(int rank) implements CustomPacketPayload {
@@ -251,11 +202,7 @@ public final class Packets {
         public static final StreamCodec<RegistryFriendlyByteBuf, RankSync> CODEC = StreamCodec.composite(
                 ByteBufCodecs.VAR_INT, RankSync::rank,
                 RankSync::new);
-
-        @Override
-        public Type<? extends CustomPacketPayload> type() {
-            return TYPE;
-        }
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
     public record AdminSync(List<PlayerEntry> admins) implements CustomPacketPayload {
@@ -263,11 +210,7 @@ public final class Packets {
         public static final StreamCodec<RegistryFriendlyByteBuf, AdminSync> CODEC = StreamCodec.composite(
                 PlayerEntry.CODEC.apply(ByteBufCodecs.list()), AdminSync::admins,
                 AdminSync::new);
-
-        @Override
-        public Type<? extends CustomPacketPayload> type() {
-            return TYPE;
-        }
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
     public record DirectMessage(String from, String text) implements CustomPacketPayload {
@@ -276,11 +219,7 @@ public final class Packets {
                 ByteBufCodecs.STRING_UTF8, DirectMessage::from,
                 ByteBufCodecs.STRING_UTF8, DirectMessage::text,
                 DirectMessage::new);
-
-        @Override
-        public Type<? extends CustomPacketPayload> type() {
-            return TYPE;
-        }
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
     public record TpaPopup(UUID from, String name, long ttlMs) implements CustomPacketPayload {
@@ -290,25 +229,15 @@ public final class Packets {
                 ByteBufCodecs.STRING_UTF8, TpaPopup::name,
                 ByteBufCodecs.VAR_LONG, TpaPopup::ttlMs,
                 TpaPopup::new);
-
-        @Override
-        public Type<? extends CustomPacketPayload> type() {
-            return TYPE;
-        }
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
-
-    // ---- Soziales / TPA / Admin: Client -> Server
 
     public record FriendAdd(UUID target) implements CustomPacketPayload {
         public static final Type<FriendAdd> TYPE = new Type<>(BSBEconomy.id("friend_add"));
         public static final StreamCodec<RegistryFriendlyByteBuf, FriendAdd> CODEC = StreamCodec.composite(
                 UUIDUtil.STREAM_CODEC, FriendAdd::target,
                 FriendAdd::new);
-
-        @Override
-        public Type<? extends CustomPacketPayload> type() {
-            return TYPE;
-        }
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
     public record FriendRemove(UUID target) implements CustomPacketPayload {
@@ -316,11 +245,7 @@ public final class Packets {
         public static final StreamCodec<RegistryFriendlyByteBuf, FriendRemove> CODEC = StreamCodec.composite(
                 UUIDUtil.STREAM_CODEC, FriendRemove::target,
                 FriendRemove::new);
-
-        @Override
-        public Type<? extends CustomPacketPayload> type() {
-            return TYPE;
-        }
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
     public record IgnoreSet(UUID target, boolean ignore) implements CustomPacketPayload {
@@ -329,11 +254,7 @@ public final class Packets {
                 UUIDUtil.STREAM_CODEC, IgnoreSet::target,
                 ByteBufCodecs.BOOL, IgnoreSet::ignore,
                 IgnoreSet::new);
-
-        @Override
-        public Type<? extends CustomPacketPayload> type() {
-            return TYPE;
-        }
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
     public record SendDm(UUID target, String text) implements CustomPacketPayload {
@@ -342,11 +263,7 @@ public final class Packets {
                 UUIDUtil.STREAM_CODEC, SendDm::target,
                 ByteBufCodecs.STRING_UTF8, SendDm::text,
                 SendDm::new);
-
-        @Override
-        public Type<? extends CustomPacketPayload> type() {
-            return TYPE;
-        }
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
     public record TpaRequest(UUID target) implements CustomPacketPayload {
@@ -354,11 +271,7 @@ public final class Packets {
         public static final StreamCodec<RegistryFriendlyByteBuf, TpaRequest> CODEC = StreamCodec.composite(
                 UUIDUtil.STREAM_CODEC, TpaRequest::target,
                 TpaRequest::new);
-
-        @Override
-        public Type<? extends CustomPacketPayload> type() {
-            return TYPE;
-        }
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
     public record TpaRespond(UUID requester, boolean accept) implements CustomPacketPayload {
@@ -367,11 +280,7 @@ public final class Packets {
                 UUIDUtil.STREAM_CODEC, TpaRespond::requester,
                 ByteBufCodecs.BOOL, TpaRespond::accept,
                 TpaRespond::new);
-
-        @Override
-        public Type<? extends CustomPacketPayload> type() {
-            return TYPE;
-        }
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
     public record AdminMoney(UUID target, long delta) implements CustomPacketPayload {
@@ -380,11 +289,7 @@ public final class Packets {
                 UUIDUtil.STREAM_CODEC, AdminMoney::target,
                 ByteBufCodecs.VAR_LONG, AdminMoney::delta,
                 AdminMoney::new);
-
-        @Override
-        public Type<? extends CustomPacketPayload> type() {
-            return TYPE;
-        }
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
     public record AdminRole(UUID target, boolean admin) implements CustomPacketPayload {
@@ -393,11 +298,7 @@ public final class Packets {
                 UUIDUtil.STREAM_CODEC, AdminRole::target,
                 ByteBufCodecs.BOOL, AdminRole::admin,
                 AdminRole::new);
-
-        @Override
-        public Type<? extends CustomPacketPayload> type() {
-            return TYPE;
-        }
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
     public record AdminAnnounce(String text) implements CustomPacketPayload {
@@ -405,11 +306,7 @@ public final class Packets {
         public static final StreamCodec<RegistryFriendlyByteBuf, AdminAnnounce> CODEC = StreamCodec.composite(
                 ByteBufCodecs.STRING_UTF8, AdminAnnounce::text,
                 AdminAnnounce::new);
-
-        @Override
-        public Type<? extends CustomPacketPayload> type() {
-            return TYPE;
-        }
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
     // ---- Homes / Gluecksrad / Admin-Teleport / Minispiel
@@ -435,7 +332,6 @@ public final class Packets {
         @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
-    /** segment = -1: kein Dreh moeglich (schon benutzt). */
     public record WheelResult(int segment, long prize, boolean jackpot) implements CustomPacketPayload {
         public static final Type<WheelResult> TYPE = new Type<>(BSBEconomy.id("wheel_result"));
         public static final StreamCodec<RegistryFriendlyByteBuf, WheelResult> CODEC = StreamCodec.composite(
@@ -453,7 +349,6 @@ public final class Packets {
         @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
-    /** name leer = Server waehlt automatisch einen freien Namen (haus1, haus2, ...). */
     public record HomeSave(String name) implements CustomPacketPayload {
         public static final Type<HomeSave> TYPE = new Type<>(BSBEconomy.id("home_save"));
         public static final StreamCodec<RegistryFriendlyByteBuf, HomeSave> CODEC = StreamCodec.composite(
@@ -484,7 +379,6 @@ public final class Packets {
         @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
-    /** Nur Admin/Owner: ohne Anfrage zum Spieler teleportieren und in den Zuschauermodus wechseln. */
     public record AdminTeleport(UUID target) implements CustomPacketPayload {
         public static final Type<AdminTeleport> TYPE = new Type<>(BSBEconomy.id("admin_teleport"));
         public static final StreamCodec<RegistryFriendlyByteBuf, AdminTeleport> CODEC = StreamCodec.composite(
@@ -508,7 +402,7 @@ public final class Packets {
         @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
-    // ---- Live-Karte: Positionen, Sichtbarkeit, Terrain-Kacheln
+    // ---- Live-Karte
 
     public record MapPlayerEntry(UUID id, String name, double x, double y, double z, float yaw, String dim) {
         public static final StreamCodec<RegistryFriendlyByteBuf, MapPlayerEntry> CODEC = StreamCodec.composite(
@@ -572,6 +466,129 @@ public final class Packets {
         @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
+    // ---- Gilden & Gefaengnis-System
+
+    public record GuildMemberEntry(UUID id, String name, long balance, boolean online, boolean leader) {
+        public static final StreamCodec<RegistryFriendlyByteBuf, GuildMemberEntry> CODEC = StreamCodec.composite(
+                UUIDUtil.STREAM_CODEC, GuildMemberEntry::id,
+                ByteBufCodecs.STRING_UTF8, GuildMemberEntry::name,
+                ByteBufCodecs.VAR_LONG, GuildMemberEntry::balance,
+                ByteBufCodecs.BOOL, GuildMemberEntry::online,
+                ByteBufCodecs.BOOL, GuildMemberEntry::leader,
+                GuildMemberEntry::new);
+    }
+
+    public record GuildSummary(String id, String name, String leaderName, int memberCount, long treasury, boolean requested) {
+        public static final StreamCodec<RegistryFriendlyByteBuf, GuildSummary> CODEC = StreamCodec.composite(
+                ByteBufCodecs.STRING_UTF8, GuildSummary::id,
+                ByteBufCodecs.STRING_UTF8, GuildSummary::name,
+                ByteBufCodecs.STRING_UTF8, GuildSummary::leaderName,
+                ByteBufCodecs.VAR_INT, GuildSummary::memberCount,
+                ByteBufCodecs.VAR_LONG, GuildSummary::treasury,
+                ByteBufCodecs.BOOL, GuildSummary::requested,
+                GuildSummary::new);
+    }
+
+    public record GuildSync(String guildId, String guildName, boolean isLeader, long treasury, long debt,
+                            long combinedMoney, String deadlineText, List<GuildMemberEntry> members,
+                            List<PlayerEntry> joinRequests, List<GuildSummary> publicGuilds) implements CustomPacketPayload {
+        public static final Type<GuildSync> TYPE = new Type<>(BSBEconomy.id("guild_sync"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, GuildSync> CODEC = StreamCodec.composite(
+                ByteBufCodecs.STRING_UTF8, GuildSync::guildId,
+                ByteBufCodecs.STRING_UTF8, GuildSync::guildName,
+                ByteBufCodecs.BOOL, GuildSync::isLeader,
+                ByteBufCodecs.VAR_LONG, GuildSync::treasury,
+                ByteBufCodecs.VAR_LONG, GuildSync::debt,
+                ByteBufCodecs.VAR_LONG, GuildSync::combinedMoney,
+                ByteBufCodecs.STRING_UTF8, GuildSync::deadlineText,
+                GuildMemberEntry.CODEC.apply(ByteBufCodecs.list()), GuildSync::members,
+                PlayerEntry.CODEC.apply(ByteBufCodecs.list()), GuildSync::joinRequests,
+                GuildSummary.CODEC.apply(ByteBufCodecs.list()), GuildSync::publicGuilds,
+                GuildSync::new);
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    public record GuildInvitePrompt(String guildId, String guildName, String inviterName, long ttlMs) implements CustomPacketPayload {
+        public static final Type<GuildInvitePrompt> TYPE = new Type<>(BSBEconomy.id("guild_invite_prompt"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, GuildInvitePrompt> CODEC = StreamCodec.composite(
+                ByteBufCodecs.STRING_UTF8, GuildInvitePrompt::guildId,
+                ByteBufCodecs.STRING_UTF8, GuildInvitePrompt::guildName,
+                ByteBufCodecs.STRING_UTF8, GuildInvitePrompt::inviterName,
+                ByteBufCodecs.VAR_LONG, GuildInvitePrompt::ttlMs,
+                GuildInvitePrompt::new);
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    public record JailSync(boolean jailed, long secondsLeft, long secondsTotal) implements CustomPacketPayload {
+        public static final Type<JailSync> TYPE = new Type<>(BSBEconomy.id("jail_sync"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, JailSync> CODEC = StreamCodec.composite(
+                ByteBufCodecs.BOOL, JailSync::jailed,
+                ByteBufCodecs.VAR_LONG, JailSync::secondsLeft,
+                ByteBufCodecs.VAR_LONG, JailSync::secondsTotal,
+                JailSync::new);
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    public record GuildRequestSync() implements CustomPacketPayload {
+        public static final GuildRequestSync INSTANCE = new GuildRequestSync();
+        public static final Type<GuildRequestSync> TYPE = new Type<>(BSBEconomy.id("guild_request_sync"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, GuildRequestSync> CODEC = StreamCodec.unit(INSTANCE);
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    public record GuildCreate(String name, long treasuryInput, boolean isPublic, List<UUID> invites) implements CustomPacketPayload {
+        public static final Type<GuildCreate> TYPE = new Type<>(BSBEconomy.id("guild_create"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, GuildCreate> CODEC = StreamCodec.composite(
+                ByteBufCodecs.STRING_UTF8, GuildCreate::name,
+                ByteBufCodecs.VAR_LONG, GuildCreate::treasuryInput,
+                ByteBufCodecs.BOOL, GuildCreate::isPublic,
+                UUIDUtil.STREAM_CODEC.apply(ByteBufCodecs.list()), GuildCreate::invites,
+                GuildCreate::new);
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    public record GuildInviteRespond(boolean accept) implements CustomPacketPayload {
+        public static final Type<GuildInviteRespond> TYPE = new Type<>(BSBEconomy.id("guild_invite_respond"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, GuildInviteRespond> CODEC = StreamCodec.composite(
+                ByteBufCodecs.BOOL, GuildInviteRespond::accept,
+                GuildInviteRespond::new);
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    public record GuildJoinRequest(String guildId) implements CustomPacketPayload {
+        public static final Type<GuildJoinRequest> TYPE = new Type<>(BSBEconomy.id("guild_join_request"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, GuildJoinRequest> CODEC = StreamCodec.composite(
+                ByteBufCodecs.STRING_UTF8, GuildJoinRequest::guildId,
+                GuildJoinRequest::new);
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    public record GuildJoinRespond(UUID applicantId, boolean accept) implements CustomPacketPayload {
+        public static final Type<GuildJoinRespond> TYPE = new Type<>(BSBEconomy.id("guild_join_respond"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, GuildJoinRespond> CODEC = StreamCodec.composite(
+                UUIDUtil.STREAM_CODEC, GuildJoinRespond::applicantId,
+                ByteBufCodecs.BOOL, GuildJoinRespond::accept,
+                GuildJoinRespond::new);
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    public record GuildTreasuryAction(boolean deposit, long amount) implements CustomPacketPayload {
+        public static final Type<GuildTreasuryAction> TYPE = new Type<>(BSBEconomy.id("guild_treasury_action"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, GuildTreasuryAction> CODEC = StreamCodec.composite(
+                ByteBufCodecs.BOOL, GuildTreasuryAction::deposit,
+                ByteBufCodecs.VAR_LONG, GuildTreasuryAction::amount,
+                GuildTreasuryAction::new);
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    public record GuildLeaveOrDisband(boolean disband) implements CustomPacketPayload {
+        public static final Type<GuildLeaveOrDisband> TYPE = new Type<>(BSBEconomy.id("guild_leave_or_disband"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, GuildLeaveOrDisband> CODEC = StreamCodec.composite(
+                ByteBufCodecs.BOOL, GuildLeaveOrDisband::disband,
+                GuildLeaveOrDisband::new);
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
     public static void registerTypes() {
         PayloadTypeRegistry.clientboundPlay().register(BalanceSync.TYPE, BalanceSync.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(PlayerList.TYPE, PlayerList.CODEC);
@@ -620,5 +637,16 @@ public final class Packets {
         PayloadTypeRegistry.serverboundPlay().register(MapRequest.TYPE, MapRequest.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(MapVisibilitySet.TYPE, MapVisibilitySet.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(MapTerrainRequest.TYPE, MapTerrainRequest.CODEC);
+
+        PayloadTypeRegistry.clientboundPlay().register(GuildSync.TYPE, GuildSync.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(GuildInvitePrompt.TYPE, GuildInvitePrompt.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(JailSync.TYPE, JailSync.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(GuildRequestSync.TYPE, GuildRequestSync.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(GuildCreate.TYPE, GuildCreate.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(GuildInviteRespond.TYPE, GuildInviteRespond.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(GuildJoinRequest.TYPE, GuildJoinRequest.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(GuildJoinRespond.TYPE, GuildJoinRespond.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(GuildTreasuryAction.TYPE, GuildTreasuryAction.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(GuildLeaveOrDisband.TYPE, GuildLeaveOrDisband.CODEC);
     }
 }
