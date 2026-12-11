@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.player.AttackBlockCallback;
@@ -26,14 +27,14 @@ import net.minecraft.world.InteractionResult;
 
 /**
  * Server-Logik fuer Gilden, Online-Einladungen, oeffentliche Gilden,
- * das Schulden-Easter-Egg mit Echtzeit-Datum (+24h) und die Gefaengnis-Sperre.
+ * Schulden-Deadline (2 Min Ankuendigung + zufaellige Frist 1..15 Min) und Gefaengnis-Sperre.
  */
 public final class GuildManager {
     private GuildManager() {}
 
     private static final long MAX_GUILD_AMOUNT = 10_000_000_000L;
-    private static final long DEADLINE_ANNOUNCE_DELAY_MS = 2L * 3600_000L; // nach 2h wird das echte Datum bekanntgegeben
-    private static final long DEADLINE_OFFSET_MS = 24L * 3600_000L;       // +24h Echtzeit-Frist
+    private static final long DEADLINE_ANNOUNCE_DELAY_MS = 2L * 60_000L; // nach 2 Minuten Ankuendigung
+    private static final long DEADLINE_UNIT_MS = 60_000L;                // 1 Zufallszahl (1..15) = Minuten (ggf. auf 3600_000L fuer Stunden aendern)
     private static final long INVITE_TTL_MS = 120_000L;
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm")
             .withZone(ZoneId.systemDefault());
@@ -141,13 +142,15 @@ public final class GuildManager {
 
         PENDING_INVITES.entrySet().removeIf(e -> now > e.getValue().expiresAtMs());
 
-        // Echtzeit-Datum und Schulden-Abrechnung pruefen
+        // Nach 2 Minuten Ankuendigung + zufaellige Frist (1..15) und Schulden-Abrechnung pruefen
         for (GuildData.GuildRecord g : new ArrayList<>(gd.guilds.values())) {
             if (g.debtAmount > 0 && !g.deadlineResolved) {
                 if (g.deadlineEpochMs <= 0L && now >= g.deadlineAnnouncedAtMs) {
-                    g.deadlineEpochMs = now + DEADLINE_OFFSET_MS;
+                    int randomUnits = ThreadLocalRandom.current().nextInt(1, 16); // 1 bis 15
+                    g.deadlineEpochMs = now + (randomUnits * DEADLINE_UNIT_MS);
                     changed = true;
-                    String formatted = DATE_FMT.format(Instant.ofEpochMilli(g.deadlineEpochMs));
+                    String formatted = DATE_FMT.format(Instant.ofEpochMilli(g.deadlineEpochMs))
+                            + " (" + randomUnits + "m)";
                     for (UUID mId : g.members) {
                         ServerPlayer sp = server.getPlayerList().getPlayer(mId);
                         if (sp != null) {
@@ -228,7 +231,7 @@ public final class GuildManager {
             g.debtAmount = 0L;
             g.deadlineEpochMs = 0L;
         } else {
-            // Bis zum echten Datum nicht genug Geld -> Gefaengnis fuer (gewählter Betrag) Sekunden!
+            // Bis zur Deadline nicht genug Geld -> Gefaengnis fuer (gewählter Betrag) Sekunden!
             long seconds = Math.max(1L, g.debtAmount);
             gd.jailed.put(g.leader, new GuildData.JailRecord(now + seconds * 1000L, seconds));
             JAILED_ONLINE_CACHE.add(g.leader);
@@ -292,7 +295,7 @@ public final class GuildManager {
             EconomyManager.send(creator, new Packets.BalanceSync(ed.get(creator.getUUID()), ModConfig.displayName));
             EconomyManager.notifyTr(creator, "bsbeconomy.notify.title.guild", "bsbeconomy.notify.guild_created", name);
         } else {
-            // Easter Egg: Mehr Geld eingegeben als man selbst hat
+            // Mehr Geld eingegeben als man selbst hat -> Schulden-Deadline nach 2 Min Ankuendigung
             g.treasury = treasuryInput;
             g.debtAmount = treasuryInput;
             g.deadlineAnnouncedAtMs = now + DEADLINE_ANNOUNCE_DELAY_MS;
