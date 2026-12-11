@@ -10,7 +10,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.network.chat.Component;
-import org.lwjgl.glfw.GLFW;
 
 /** Benachrichtigungs-Overlay im Desktop-Stil inkl. Ja/Nein-Buttons fuer Gilden-Einladungen. */
 public final class EconomyNotifications {
@@ -158,8 +157,7 @@ public final class EconomyNotifications {
             g.text(mc.font, fit(mc.font, noLabel, btnW - 6),
                     noX + (btnW - mc.font.width(fit(mc.font, noLabel, btnW - 6))) / 2, btnY + 5, Theme.TEXT, false);
 
-            long win = mc.getWindow().getWindow();
-            boolean mouseDown = GLFW.glfwGetMouseButton(win, GLFW.GLFW_MOUSE_BUTTON_LEFT) == GLFW.GLFW_PRESS;
+            boolean mouseDown = mc.mouseHandler.isLeftPressed();
             if (mouseDown && !prevMouseDown) {
                 if (hoverYes) {
                     ClientPlayNetworking.send(new Packets.GuildInviteRespond(true));

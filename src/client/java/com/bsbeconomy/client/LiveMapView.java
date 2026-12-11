@@ -194,8 +194,8 @@ public final class LiveMapView {
         boolean visHover = mx >= visX && mx < visX + visW && my >= y && my < y + 16;
         int visBg = visHover ? Theme.hover() : Theme.card();
         Theme.card(g, visX, y, visX + visW, y + 16, 8, Theme.alpha(visBg, p),
-                Theme.alpha(vis ? Theme.GREEN : Theme.RED, 0.65f * p));
-        Theme.circle(g, visX + 9, y + 8, 3.3f, Theme.alpha(vis ? Theme.GREEN : Theme.RED, p));
+                Theme.alpha(vis ? Theme.GREEN : Theme.HEALTH, 0.65f * p));
+        Theme.circle(g, visX + 9, y + 8, 3.3f, Theme.alpha(vis ? Theme.GREEN : Theme.HEALTH, p));
         String visLabel = tr(vis ? "map.visible" : "map.hidden");
         g.text(font, fit(font, visLabel, visW - 20), visX + 16, y + 4, Theme.alpha(Theme.TEXT, p), false);
 
