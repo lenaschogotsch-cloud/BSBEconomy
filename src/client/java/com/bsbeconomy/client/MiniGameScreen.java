@@ -218,7 +218,7 @@ public class MiniGameScreen extends Screen {
         Theme.pill(g, ax + 2, ground, ax + aw - 2, ground + 2, accent);
         for (double[] o : obstacles) {
             int ox = ax + (int) o[0], ow = (int) o[1], oh = (int) o[2];
-            Theme.round(g, ox, ground - oh, ox + ow, ground, 4, Theme.RED);
+            Theme.round(g, ox, ground - oh, ox + ow, ground, 4, Theme.HEALTH);
         }
         int px = ax + 30, pyy = ground - 14 - (int) py;
         Theme.round(g, px, pyy, px + 12, pyy + 14, 5, accent);
@@ -233,7 +233,7 @@ public class MiniGameScreen extends Screen {
             int cx = ax + (int) d[0] + 4, cy = ay + (int) d[1] + 4;
             if (d[2] == 1) {
                 Theme.circle(g, cx, cy, 4.5f, 0xFF2A2D38);
-                Theme.circle(g, cx, cy - 5, 1.5f, Theme.RED);
+                Theme.circle(g, cx, cy - 5, 1.5f, Theme.HEALTH);
             } else {
                 Theme.circle(g, cx, cy, 4.5f, 0xFFFFC400);
                 Theme.circle(g, cx, cy, 2.0f, 0xFFFFE08A);
@@ -250,7 +250,7 @@ public class MiniGameScreen extends Screen {
             double left = 1.0 - (now - t[2]) / t[3];
             float r = (float) (5.0 + 8.0 * Math.max(0, left));
             int cx = ax + (int) t[0] + 13, cy = ay + (int) t[1] + 13;
-            int col = left > 0.35 ? accent : Theme.RED;
+            int col = left > 0.35 ? accent : Theme.HEALTH;
             Theme.circle(g, cx, cy, r + 2.5f, Theme.alpha(col, 0.30f));
             Theme.circle(g, cx, cy, r, col);
             Theme.circle(g, cx, cy, 2.2f, 0xFF14161C);

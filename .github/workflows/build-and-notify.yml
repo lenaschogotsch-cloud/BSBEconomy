@@ -8,6 +8,13 @@ on:
       - 'build.gradle'
       - 'settings.gradle'
       - 'gradle.properties'
+  pull_request:
+    branches: [ "main" ]
+    paths:
+      - 'src/**'
+      - 'build.gradle'
+      - 'settings.gradle'
+      - 'gradle.properties'
 
 jobs:
   build:
@@ -45,7 +52,7 @@ jobs:
 
       # 5. Automatic release upload to CurseForge with Fabric API
       - name: Publish to CurseForge
-        if: success()
+        if: github.event_name == 'push' && success()
         uses: Kir-Antipov/mc-publish@v3.3
         with:
           curseforge-id: 1863618
@@ -60,7 +67,7 @@ jobs:
 
       # 6a. On success: Send ZIP + info to Discord channel
       - name: Send success notification to Discord
-        if: success()
+        if: github.event_name == 'push' && success()
         env:
           WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK }}
           COMMIT_MSG: ${{ github.event.head_commit.message }}
@@ -73,7 +80,7 @@ jobs:
 
       # 6b. On failure: Send warning + direct log link to Discord error channel
       - name: Send failure notification to Discord
-        if: failure()
+        if: github.event_name == 'push' && failure()
         env:
           ERROR_WEBHOOK: ${{ secrets.DISCORD_ERROR_WEBHOOK }}
           COMMIT_MSG: ${{ github.event.head_commit.message }}

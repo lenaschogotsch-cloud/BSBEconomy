@@ -34,8 +34,8 @@ public final class EconomyHud {
         ClientSettings.load(mc);
 
         // Wenn im Gefaengnis: auch ein eventuell offenes Menue sofort schliessen
-        if (ClientGuildBridge.jailed && mc.screen != null) {
-            mc.setScreen(null);
+        if (ClientGuildBridge.jailed && mc.gui.screen() != null) {
+            mc.gui.setScreen(null);
         }
 
         if (!ClientSettings.scoreboard && !ClientGuildBridge.jailed) return;

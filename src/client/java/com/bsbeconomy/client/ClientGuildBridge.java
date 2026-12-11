@@ -68,8 +68,9 @@ public final class ClientGuildBridge {
                 jailed = payload.jailed();
                 jailSecondsLeft = payload.secondsLeft();
                 jailSecondsTotal = payload.secondsTotal();
-                if (jailed && Minecraft.getInstance().screen instanceof EconomyScreen) {
-                    Minecraft.getInstance().setScreen(null);
+                Minecraft mc = Minecraft.getInstance();
+                if (jailed && mc.gui.screen() instanceof EconomyScreen) {
+                    mc.gui.setScreen(null);
                 }
             });
         });

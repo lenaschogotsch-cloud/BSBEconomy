@@ -115,6 +115,21 @@ public final class Theme {
         g.fill(cx - r, cy - r, cx + r, cy + r, fill);
     }
 
+    public static void ring(GuiGraphicsExtractor g, int cx, int cy, float radius, float thickness, int fill) {
+        int outer = Math.max(1, Math.round(radius));
+        int inner = Math.max(0, Math.round(radius - thickness));
+        for (int y = -outer; y <= outer; y++) {
+            int outerX = (int) Math.sqrt(outer * outer - y * y);
+            int innerX = Math.abs(y) < inner ? (int) Math.sqrt(inner * inner - y * y) : 0;
+            if (Math.abs(y) >= inner) {
+                g.fill(cx - outerX, cy + y, cx + outerX + 1, cy + y + 1, fill);
+            } else {
+                g.fill(cx - outerX, cy + y, cx - innerX, cy + y + 1, fill);
+                g.fill(cx + innerX + 1, cy + y, cx + outerX + 1, cy + y + 1, fill);
+            }
+        }
+    }
+
     /** Feines technisches Arbeitsbereich-Raster im Hintergrund. */
     public static void renderSeasonBackdrop(GuiGraphicsExtractor g, int w, int h, int sidebarW, long now, float p) {
         int gridColor = alpha(border(), 0.22f * p);
